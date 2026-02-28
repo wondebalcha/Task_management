@@ -1,0 +1,87 @@
+// import axios from 'axios';
+
+// const api = axios.create({
+//   baseURL: 'http://localhost:8000/api/', // Make sure this matches your Django API URL
+//   headers: {
+//     'Content-Type': 'application/json',
+//   },
+// });
+
+// // Add a request interceptor to include the token for authenticated requests
+// api.interceptors.request.use(
+//   (config) => {
+//     const token = localStorage.getItem('access_token');
+//     if (token) {
+//       config.headers['Authorization'] = `Bearer ${token}`;
+//     }
+//     return config;
+//   },
+//   (error) => {
+//     return Promise.reject(error);
+//   }
+// );
+
+// export default api;
+
+import axios from 'axios';
+import { refreshToken } from './auth';
+
+const api = axios.create({
+  baseURL: 'http://localhost:8000/api/',
+});
+
+// Request interceptor for adding token
+api.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('access_token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// Response interceptor for token refresh and error handling
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config;
+    
+    // If 401 and we haven't already retried
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      originalRequest._retry = true;
+      
+      try {
+        const { access } = await refreshToken();
+        localStorage.setItem('access_token', access);
+        
+        // Retry original request with new token
+        originalRequest.headers.Authorization = `Bearer ${access}`;
+        return api(originalRequest);
+      } catch (refreshError) {
+        // If refresh fails, clear storage and redirect to login
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        window.location.href = '/login';
+        return Promise.reject(refreshError);
+      }
+    }
+    
+    // Standard error format
+    if (error.response) {
+      const apiError = {
+        message: error.response.data?.detail || 
+                error.response.data?.message ||
+                'An unexpected error occurred',
+        status: error.response.status,
+        data: error.response.data
+      };
+      return Promise.reject(apiError);
+    }
+    
+    return Promise.reject(error);
+  }
+);
+
+export default api;

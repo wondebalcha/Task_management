@@ -1,0 +1,376 @@
+import api from './api';
+
+// Auth Services
+export const login = async (username, password) => {
+  try {
+    const response = await api.post('auth/token/', { username, password });
+    
+    if (response.data.access) {
+      localStorage.setItem('access_token', response.data.access);
+      localStorage.setItem('refresh_token', response.data.refresh);
+      
+      // Get user profile immediately after login
+      const profile = await getProfile();
+      return { ...response.data, user: profile };
+    }
+    
+    return response.data;
+  } catch (error) {
+    throw new Error(error.response?.data?.detail || 'Login failed. Please check your credentials.');
+  }
+};
+
+export const refreshToken = async () => {
+  const refresh = localStorage.getItem('refresh_token');
+  if (!refresh) {
+    throw new Error('No refresh token available');
+  }
+  
+  try {
+    const response = await api.post('token/refresh/', { refresh });
+    localStorage.setItem('access_token', response.data.access);
+    return response.data;
+  } catch (error) {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    throw new Error('Session expired. Please login again.');
+  }
+};
+
+export const register = async (userData) => {
+  try {
+    const response = await api.post('auth/register/', userData, {
+      headers: { Authorization: undefined }
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.username?.[0] ||
+      error.response?.data?.email?.[0] ||
+      error.response?.data?.password?.[0] ||
+      'Registration failed. Please check your information.'
+    );
+  }
+};
+
+// User Services
+export const getProfile = async () => {
+  try {
+    const response = await api.get('users/profile/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch profile: ' + (error.response?.data?.detail || 'Please login again.'));
+  }
+};
+
+export const updateProfile = async (profileData) => {
+  try {
+    const response = await api.put('users/profile/', profileData);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to update profile: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+// Add this to your existing auth services file
+export const uploadProfilePhoto = async (photoFile) => {
+  try {
+    const formData = new FormData();
+    formData.append('photo', photoFile);
+    
+    const response = await api.put('users/profile/photo/', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data'
+      }
+    });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to upload profile photo: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+// Task Services
+export const getTasks = async (params = {}) => {
+  try {
+    const response = await api.get('tasks/', { params });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch tasks: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+export const getTaskById = async (id) => {
+  try {
+    const response = await api.get(`tasks/${id}/`);
+    return response.data;
+  } catch (error) {
+    throw new Error('Task not found: ' + (error.response?.data?.detail || 'Invalid task ID'));
+  }
+};
+
+export const createTask = async (taskData) => {
+  try {
+    const response = await api.post('tasks/', taskData);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to create task: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const updateTask = async (id, taskData) => {
+  try {
+    const response = await api.patch(`tasks/${id}/`, taskData);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to update task: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const markTaskCompleted = async (id) => {
+  try {
+    const response = await api.post(`tasks/${id}/mark_completed/`);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to mark task complete: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+export const deleteTask = async (id) => {
+  try {
+    await api.delete(`tasks/${id}/`);
+    return { success: true };
+  } catch (error) {
+    throw new Error('Failed to delete task: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+// Special Task Endpoints
+export const getTodayTasks = async () => {
+  try {
+    const response = await api.get('tasks/today/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch today\'s tasks');
+  }
+};
+
+export const getTaskHistory = async () => {
+  try {
+    const response = await api.get('tasks/history/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch task history');
+  }
+};
+
+export const getTaskSummary = async () => {
+  try {
+    const response = await api.get('tasks/summary/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch task summary');
+  }
+};
+
+export const getTeamTasks = async () => {
+  try {
+    const response = await api.get('tasks/team/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch team tasks');
+  }
+};
+
+// Routine Services
+// export const getRoutines = async () => {
+//   try {
+//     const response = await api.get('routines/');
+//     return response.data;
+//   } catch (error) {
+//     throw new Error('Failed to fetch routines');
+//   }
+// };
+
+// export const createRoutine = async (routineData) => {
+//   try {
+//     const response = await api.post('routines/', routineData);
+//     return response.data;
+//   } catch (error) {
+//     throw new Error('Failed to create routine: ' + (error.response?.data?.detail || 'Invalid data'));
+//   }
+// };
+
+// export const updateRoutine = async (id, routineData) => {
+//   try {
+//     const response = await api.patch(`routines/${id}/`, routineData);
+//     return response.data;
+//   } catch (error) {
+//     throw new Error('Failed to update routine: ' + (error.response?.data?.detail || 'Invalid data'));
+//   }
+// };
+
+// export const deleteRoutine = async (id) => {
+//   try {
+//     await api.delete(`routines/${id}/`);
+//     return { success: true };
+//   } catch (error) {
+//     throw new Error('Failed to delete routine');
+//   }
+// };
+
+// Routine Services
+export const getRoutines = async (page = 1) => {
+  try {
+    const response = await api.get('routines/', { params: { page } });
+    return response.data; // Returns paginated response with results array
+  } catch (error) {
+    console.error('Error fetching routines:', error);
+    throw new Error('Failed to fetch routines');
+  }
+};
+
+export const createRoutine = async (routineData) => {
+  try {
+    const response = await api.post('routines/', routineData);
+    return response.data;
+  } catch (error) {
+    console.error('Error creating routine:', error);
+    throw new Error('Failed to create routine: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const updateRoutine = async (id, routineData) => {
+  try {
+    const response = await api.patch(`routines/${id}/`, routineData);
+    return response.data;
+  } catch (error) {
+    console.error('Error updating routine:', error);
+    throw new Error('Failed to update routine: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const deleteRoutine = async (id) => {
+  try {
+    await api.delete(`routines/${id}/`);
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting routine:', error);
+    throw new Error('Failed to delete routine');
+  }
+};
+
+// Comment Services
+export const getComments = async (taskId = null) => {
+  try {
+    const params = taskId ? { task: taskId } : {};
+    const response = await api.get('comments/', { params });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch comments');
+  }
+};
+
+export const createComment = async (commentData) => {
+  try {
+    const response = await api.post('comments/', commentData);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to create comment: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const deleteComment = async (id) => {
+  try {
+    await api.delete(`comments/${id}/`);
+    return { success: true };
+  } catch (error) {
+    throw new Error('Failed to delete comment');
+  }
+};
+
+// Notifications
+export const getNotifications = async () => {
+  try {
+    const response = await api.get('notifications/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch notifications');
+  }
+};
+
+export const markNotificationRead = async (id) => {
+  try {
+    const response = await api.post(`notifications/${id}/mark_read/`);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to mark notification as read');
+  }
+};
+
+export const markAllNotificationsRead = async () => {
+  try {
+    const response = await api.post('notifications/mark_all_read/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to mark all notifications as read');
+  }
+};
+export const logout = () => {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  // Optional: Clear any other user-related data
+  localStorage.removeItem('user');
+  window.location.href = '/login'; // Force full page reload to clear state
+};
+export const changePassword = async (passwordData) => {
+  try {
+    const response = await api.post('users/change_password/', passwordData);
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.old_password?.[0] ||
+      error.response?.data?.new_password?.[0] ||
+      'Failed to change password. Please check your current password and try again.'
+    );
+  }
+};
+
+export default {
+  // Auth
+  login,
+  logout,
+  register,
+  refreshToken,
+  
+  // User
+  getProfile,
+  updateProfile,
+  changePassword,
+  
+  // Tasks
+  getTasks,
+  getTaskById,
+  createTask,
+  updateTask,
+  deleteTask,
+  markTaskCompleted,
+  getTodayTasks,
+  getTaskHistory,
+  getTaskSummary,
+  getTeamTasks,
+  
+  // Routines
+  getRoutines,
+  createRoutine,
+  updateRoutine,
+  deleteRoutine,
+  
+  // Comments
+  getComments,
+  createComment,
+  deleteComment,
+  
+  // Notifications
+  getNotifications,
+  markNotificationRead,
+  markAllNotificationsRead
+};
