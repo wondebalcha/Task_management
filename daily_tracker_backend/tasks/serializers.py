@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 from .models import Task, Routine, Comment, User, Notification
+from django.utils import timezone
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 
@@ -39,10 +40,66 @@ class ChangePasswordSerializer(serializers.Serializer):
         return data
 
 class RoutineSerializer(serializers.ModelSerializer):
+    is_due_today = serializers.SerializerMethodField(read_only=True)
+    next_due_date = serializers.SerializerMethodField(read_only=True)
+
     class Meta:
         model = Routine
-        fields = '__all__'
-        read_only_fields = ['user', 'created_at', 'updated_at']
+        fields = [
+            'id',
+            'user',
+            'name',
+            'description',
+            'date',
+            'recurrence',
+            'days_of_week',
+            'day_of_month',
+            'yearly_month',
+            'yearly_day',
+            'is_active',
+            'last_notified_on',
+            'created_at',
+            'updated_at',
+            'is_due_today',
+            'next_due_date',
+        ]
+        read_only_fields = ['user', 'created_at', 'updated_at', 'last_notified_on', 'is_due_today', 'next_due_date']
+
+    def get_is_due_today(self, obj):
+        try:
+            return obj.is_due_on(timezone.localdate())
+        except Exception:
+            return False
+
+    def get_next_due_date(self, obj):
+        try:
+            nxt = obj.next_due_after(timezone.localdate())
+            return nxt.isoformat() if nxt else None
+        except Exception:
+            return None
+
+    def validate(self, attrs):
+        recurrence = attrs.get('recurrence', getattr(self.instance, 'recurrence', 'once'))
+
+        if recurrence == 'weekly':
+            days = attrs.get('days_of_week', getattr(self.instance, 'days_of_week', []))
+            if not isinstance(days, list) or len(days) == 0:
+                raise serializers.ValidationError({'days_of_week': 'Select at least one weekday for weekly routines.'})
+
+        return attrs
+
+    def create(self, validated_data):
+        instance = Routine(**validated_data)
+        instance.full_clean()
+        instance.save()
+        return instance
+
+    def update(self, instance, validated_data):
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.full_clean()
+        instance.save()
+        return instance
 
 class TaskSerializer(serializers.ModelSerializer):
     class Meta:
@@ -107,6 +164,6 @@ class RegisterSerializer(serializers.ModelSerializer):
 class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
-        fields = ['id', 'title', 'message', 'notification_type', 'is_read', 'created_at', 'related_task']
+        fields = ['id', 'title', 'message', 'notification_type', 'is_read', 'created_at', 'related_task', 'related_routine']
         # Notifications are created by backend logic; API can only flip is_read
-        read_only_fields = ['id', 'title', 'message', 'notification_type', 'created_at', 'related_task', 'user']
+        read_only_fields = ['id', 'title', 'message', 'notification_type', 'created_at', 'related_task', 'related_routine', 'user']

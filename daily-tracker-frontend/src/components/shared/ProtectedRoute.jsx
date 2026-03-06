@@ -16,13 +16,25 @@ const ProtectedRoute = ({ children, allowedRoles = [] }) => {
     
     const verifyAuth = async () => {
       try {
-        // First try to refresh the token silently
-        await refreshToken();
-        
-        // Then get user profile
-        const user = await getProfile();
+        // First try with the existing access token
+        let user;
+        try {
+          user = await getProfile();
+        } catch (err) {
+          // Only attempt refresh on real auth failures
+          if (err?.status !== 401) {
+            throw err;
+          }
+          await refreshToken();
+          user = await getProfile();
+        }
         
         if (isMounted) {
+          try {
+            localStorage.setItem('user', JSON.stringify(user));
+          } catch {
+            // ignore storage failures
+          }
           setAuthState({
             isAuthenticated: true,
             user,
@@ -35,7 +47,7 @@ const ProtectedRoute = ({ children, allowedRoles = [] }) => {
           setAuthState({
             isAuthenticated: false,
             user: null,
-            error: error.message
+            error: error?.message || 'Authentication failed'
           });
         }
       }

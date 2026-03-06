@@ -29,6 +29,10 @@ export const refreshToken = async () => {
   try {
     const response = await api.post('token/refresh/', { refresh });
     localStorage.setItem('access_token', response.data.access);
+    // If backend rotates refresh tokens, persist the new refresh token.
+    if (response.data.refresh) {
+      localStorage.setItem('refresh_token', response.data.refresh);
+    }
     return response.data;
   } catch (error) {
     localStorage.removeItem('access_token');
@@ -44,10 +48,13 @@ export const register = async (userData) => {
     });
     return response.data;
   } catch (error) {
+    const data = error.response?.data;
     throw new Error(
-      error.response?.data?.username?.[0] ||
-      error.response?.data?.email?.[0] ||
-      error.response?.data?.password?.[0] ||
+      data?.username?.[0] ||
+      data?.email?.[0] ||
+      data?.first_name?.[0] ||
+      data?.last_name?.[0] ||
+      data?.password?.[0] ||
       'Registration failed. Please check your information.'
     );
   }
@@ -59,7 +66,11 @@ export const getProfile = async () => {
     const response = await api.get('users/profile/');
     return response.data;
   } catch (error) {
-    throw new Error('Failed to fetch profile: ' + (error.response?.data?.detail || 'Please login again.'));
+    const detail = error?.data?.detail || error?.message || 'Please login again.';
+    const err = new Error('Failed to fetch profile: ' + detail);
+    err.status = error?.status;
+    err.data = error?.data;
+    throw err;
   }
 };
 
@@ -68,7 +79,23 @@ export const updateProfile = async (profileData) => {
     const response = await api.put('users/profile/', profileData);
     return response.data;
   } catch (error) {
-    throw new Error('Failed to update profile: ' + (error.response?.data?.detail || 'Invalid data'));
+    const data = error.response?.data;
+    let details = 'Invalid data';
+
+    if (typeof data === 'string') {
+      details = data;
+    } else if (data?.detail) {
+      details = data.detail;
+    } else if (data && typeof data === 'object') {
+      details = Object.entries(data)
+        .map(([key, value]) => {
+          if (Array.isArray(value)) return `${key}: ${value.join(', ')}`;
+          return `${key}: ${String(value)}`;
+        })
+        .join(' | ');
+    }
+
+    throw new Error('Failed to update profile: ' + details);
   }
 };
 // Add this to your existing auth services file
@@ -180,6 +207,34 @@ export const getTeamTasks = async () => {
   }
 };
 
+export const getTaskReport = async () => {
+  try {
+    const response = await api.get('tasks/report/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch task report');
+  }
+};
+
+export const getRoutineReport = async () => {
+  try {
+    const response = await api.get('routines/report/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch routine report');
+  }
+};
+
+export const checkRoutinesDueToday = async () => {
+  try {
+    const response = await api.get('routines/due_today/');
+    return response.data;
+  } catch (error) {
+    // Non-fatal: app can still function without this pre-check
+    return { results: [], created_notifications: 0 };
+  }
+};
+
 // Routine Services
 // export const getRoutines = async () => {
 //   try {
@@ -263,7 +318,10 @@ export const getComments = async (taskId = null) => {
   try {
     const params = taskId ? { task: taskId } : {};
     const response = await api.get('comments/', { params });
-    return response.data;
+    const data = response.data;
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.results)) return data.results;
+    return [];
   } catch (error) {
     throw new Error('Failed to fetch comments');
   }
@@ -291,7 +349,10 @@ export const deleteComment = async (id) => {
 export const getNotifications = async () => {
   try {
     const response = await api.get('notifications/');
-    return response.data;
+    const data = response.data;
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.results)) return data.results;
+    return [];
   } catch (error) {
     throw new Error('Failed to fetch notifications');
   }
@@ -357,12 +418,15 @@ export default {
   getTaskHistory,
   getTaskSummary,
   getTeamTasks,
+  getTaskReport,
+  getRoutineReport,
   
   // Routines
   getRoutines,
   createRoutine,
   updateRoutine,
   deleteRoutine,
+  checkRoutinesDueToday,
   
   // Comments
   getComments,

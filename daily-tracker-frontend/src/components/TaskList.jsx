@@ -24,8 +24,9 @@ import {
   FaCalendarDay,
   FaHistory,
   FaList,
-  FaChevronDown,
+  FaEye,
   FaChevronUp,
+  FaChevronDown,
   FaSort,
   FaFilter,
   FaEllipsisV,
@@ -36,7 +37,7 @@ import {
 
 const TaskList = ({ showFormInitially = false }) => {
   const [tasks, setTasks] = useState([]);
-  const [view, setView] = useState('today');
+  const [view, setView] = useState('all');
   const [loading, setLoading] = useState(true);
   const [editingTask, setEditingTask] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -45,20 +46,35 @@ const TaskList = ({ showFormInitially = false }) => {
   const [selectedTask, setSelectedTask] = useState(null);
   const [showTaskForm, setShowTaskForm] = useState(showFormInitially);
   const [sortConfig, setSortConfig] = useState({ key: 'date', direction: 'asc' });
-  const [expandedTask, setExpandedTask] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
   const [comments, setComments] = useState({});
   const [newComment, setNewComment] = useState('');
+
+  const formatUserName = (user) => {
+    if (!user) return 'Unknown';
+    const first = (user.first_name || '').trim();
+    const last = (user.last_name || '').trim();
+    const full = `${first} ${last}`.trim();
+    return full || user.username || user.email || 'Unknown';
+  };
 
   // Status badge component
   const StatusBadge = ({ status }) => {
     const statusMap = {
       'completed': { color: 'bg-green-100 text-green-800', icon: <FaCheckCircle className="mr-1 text-green-500" /> },
+      'not_started': { color: 'bg-yellow-100 text-yellow-800', icon: <FaClock className="mr-1 text-yellow-500" /> },
       'pending': { color: 'bg-yellow-100 text-yellow-800', icon: <FaClock className="mr-1 text-yellow-500" /> },
-      'in-progress': { color: 'bg-blue-100 text-blue-800', icon: <FaClock className="mr-1 text-blue-500" /> }
+      'in_progress': { color: 'bg-blue-100 text-blue-800', icon: <FaClock className="mr-1 text-blue-500" /> },
+      'in-progress': { color: 'bg-blue-100 text-blue-800', icon: <FaClock className="mr-1 text-blue-500" /> },
+      'missed': { color: 'bg-red-100 text-red-800', icon: <FaClock className="mr-1 text-red-500" /> },
     };
     
-    const statusText = status === 'in-progress' ? 'In Progress' : status.charAt(0).toUpperCase() + status.slice(1);
+    const normalized = (status || '').toString();
+    const statusText = normalized === 'in-progress' || normalized === 'in_progress'
+      ? 'In Progress'
+      : normalized === 'not_started'
+      ? 'Not Started'
+      : normalized.charAt(0).toUpperCase() + normalized.slice(1);
     
     return (
       <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${statusMap[status]?.color || 'bg-gray-100 text-gray-800'}`}>
@@ -157,6 +173,8 @@ const TaskList = ({ showFormInitially = false }) => {
     try {
       if (newStatus === 'completed') {
         await markTaskCompleted(taskId);
+      } else {
+        await updateTask(taskId, { status: newStatus });
       }
       
       setTasks(prev => prev.map(task => 
@@ -212,18 +230,20 @@ const TaskList = ({ showFormInitially = false }) => {
     return (titleMatch || descMatch) && priorityMatch;
   });
 
-  // Toggle task expansion
-  const toggleExpandTask = async (taskId) => {
-    const isExpanding = expandedTask !== taskId;
-    setExpandedTask(isExpanding ? taskId : null);
-    
-    if (isExpanding && !comments[taskId]) {
-      try {
-        const taskComments = await getComments(taskId);
-        setComments(prev => ({ ...prev, [taskId]: taskComments }));
-      } catch (error) {
-        console.error('Failed to fetch comments:', error);
-      }
+  const openTaskModal = async (task) => {
+    setSelectedTask(task);
+    setNewComment('');
+
+    if (!task?.id) return;
+    if (comments[task.id]) return;
+
+    try {
+      const taskComments = await getComments(task.id);
+      const normalizedComments = Array.isArray(taskComments) ? taskComments : taskComments?.results || [];
+      setComments(prev => ({ ...prev, [task.id]: normalizedComments }));
+    } catch (error) {
+      console.error('Failed to fetch comments:', error);
+      setComments(prev => ({ ...prev, [task.id]: [] }));
     }
   };
 
@@ -248,7 +268,7 @@ const TaskList = ({ showFormInitially = false }) => {
       await deleteComment(commentId);
       setComments(prev => ({
         ...prev,
-        [taskId]: prev[taskId].filter(comment => comment.id !== commentId)
+        [taskId]: (prev[taskId] || []).filter(comment => comment.id !== commentId)
       }));
     } catch (error) {
       console.error('Failed to delete comment:', error);
@@ -280,51 +300,65 @@ const TaskList = ({ showFormInitially = false }) => {
   return (
     <div className="space-y-6">
       {/* Header and controls */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
-        <div className="flex items-center space-x-4">
-          <h3 className="text-2xl font-bold text-gray-800">
-            <FaTasks className="inline mr-2 text-blue-500" />
-            My Tasks
-          </h3>
-          <div className="flex space-x-1 bg-gray-100 p-1 rounded-lg">
-            <button 
-              className={`px-3 py-1 text-sm rounded-md flex items-center transition-colors ${
-                view === 'today' ? 'bg-white shadow-sm text-blue-600' : 'text-gray-600 hover:bg-gray-200'
-              }`}
-              onClick={() => setView('today')}
-            >
-              <FaCalendarDay className="mr-2" /> Today
-            </button>
-            <button 
-              className={`px-3 py-1 text-sm rounded-md flex items-center transition-colors ${
-                view === 'history' ? 'bg-white shadow-sm text-blue-600' : 'text-gray-600 hover:bg-gray-200'
-              }`}
-              onClick={() => setView('history')}
-            >
-              <FaHistory className="mr-2" /> History
-            </button>
-            <button 
-              className={`px-3 py-1 text-sm rounded-md flex items-center transition-colors ${
-                view === 'all' ? 'bg-white shadow-sm text-blue-600' : 'text-gray-600 hover:bg-gray-200'
-              }`}
-              onClick={() => setView('all')}
-            >
-              <FaList className="mr-2" /> All Tasks
-            </button>
+      <div className="bg-white p-4 rounded-xl shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+            <h3 className="text-2xl font-bold text-gray-800 whitespace-nowrap">
+              My Tasks
+            </h3>
+
+            {/* View selector (tags) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                className={`px-4 py-2 text-sm rounded-lg border flex items-center transition-colors ${
+                  view === 'today'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                }`}
+                onClick={() => setView('today')}
+                type="button"
+              >
+                <FaCalendarDay className="mr-2" /> Today
+              </button>
+              <button
+                className={`px-4 py-2 text-sm rounded-lg border flex items-center transition-colors ${
+                  view === 'history'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                }`}
+                onClick={() => setView('history')}
+                type="button"
+              >
+                <FaHistory className="mr-2" /> History
+              </button>
+              <button
+                className={`px-4 py-2 text-sm rounded-lg border flex items-center transition-colors ${
+                  view === 'all'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                }`}
+                onClick={() => setView('all')}
+                type="button"
+              >
+                <FaList className="mr-2" /> All Tasks
+              </button>
+            </div>
           </div>
+
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            className="px-4 py-2 bg-gradient-to-r from-blue-600 to-blue-500 text-white text-sm font-medium rounded-lg hover:from-blue-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 flex items-center shadow-md whitespace-nowrap"
+            onClick={() => {
+              setEditingTask(null);
+              setShowTaskForm(true);
+            }}
+            type="button"
+          >
+            <FaPlus className="mr-2" />
+            Add Task
+          </motion.button>
         </div>
-        <motion.button 
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          className="px-4 py-2 bg-gradient-to-r from-blue-600 to-blue-500 text-white text-sm font-medium rounded-lg hover:from-blue-700 hover:to-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 flex items-center shadow-md"
-          onClick={() => {
-            setEditingTask(null);
-            setShowTaskForm(true);
-          }}
-        >
-          <FaPlus className="mr-2" />
-          Add Task
-        </motion.button>
       </div>
 
       {/* Search and Filter Controls */}
@@ -495,12 +529,7 @@ const TaskList = ({ showFormInitially = false }) => {
               <tbody className="bg-white divide-y divide-gray-200">
                 {filteredTasks.map((task) => (
                   <React.Fragment key={task.id}>
-                    <tr 
-                      className={`hover:bg-gray-50 cursor-pointer transition-colors ${
-                        expandedTask === task.id ? 'bg-blue-50' : ''
-                      }`}
-                      onClick={() => toggleExpandTask(task.id)}
-                    >
+                    <tr className="hover:bg-gray-50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center">
                           <div className="text-sm font-medium text-gray-900">{task.title}</div>
@@ -540,11 +569,23 @@ const TaskList = ({ showFormInitially = false }) => {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
+                              openTaskModal(task);
+                            }}
+                            className="text-gray-700 hover:text-gray-900 p-1 rounded-full hover:bg-gray-50 transition-colors"
+                            title="View"
+                            type="button"
+                          >
+                            <FaEye className="h-4 w-4" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setEditingTask(task);
                               setShowTaskForm(true);
                             }}
                             className="text-blue-600 hover:text-blue-900 p-1 rounded-full hover:bg-blue-50 transition-colors"
                             title="Edit"
+                            type="button"
                           >
                             <FaEdit className="h-4 w-4" />
                           </button>
@@ -555,126 +596,13 @@ const TaskList = ({ showFormInitially = false }) => {
                             }}
                             className="text-red-600 hover:text-red-900 p-1 rounded-full hover:bg-red-50 transition-colors"
                             title="Delete"
+                            type="button"
                           >
                             <FaTrash className="h-4 w-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleExpandTask(task.id);
-                            }}
-                            className="text-gray-600 hover:text-gray-900 p-1 rounded-full hover:bg-gray-50 transition-colors"
-                            title={expandedTask === task.id ? 'Collapse' : 'Expand'}
-                          >
-                            {expandedTask === task.id ? (
-                              <FaChevronUp className="h-4 w-4" />
-                            ) : (
-                              <FaChevronDown className="h-4 w-4" />
-                            )}
                           </button>
                         </div>
                       </td>
                     </tr>
-                    {expandedTask === task.id && (
-                      <tr className="bg-blue-50">
-                        <td colSpan="6" className="px-6 py-4">
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            <div>
-                              <h4 className="text-sm font-medium text-gray-500 mb-2">Description</h4>
-                              <p className="text-sm text-gray-900 bg-white p-3 rounded-lg border border-gray-200">
-                                {task.description || 'No description provided'}
-                              </p>
-                            </div>
-                            <div>
-                              <h4 className="text-sm font-medium text-gray-500 mb-2">Details</h4>
-                              <div className="space-y-2">
-                                <div className="flex items-center text-sm text-gray-900 bg-white p-3 rounded-lg border border-gray-200">
-                                  <FaRegCalendarAlt className="flex-shrink-0 mr-2 text-gray-400" />
-                                  Created: {new Date(task.created_at).toLocaleString()}
-                                </div>
-                                {task.completed_at && (
-                                  <div className="flex items-center text-sm text-gray-900 bg-white p-3 rounded-lg border border-gray-200">
-                                    <FaCheckCircle className="flex-shrink-0 mr-2 text-green-500" />
-                                    Completed: {new Date(task.completed_at).toLocaleString()}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="mt-4 flex justify-end space-x-3">
-                            <select
-                              value={task.status}
-                              onChange={(e) => {
-                                handleStatusChange(task.id, e.target.value);
-                                setTasks(prev => prev.map(t => 
-                                  t.id === task.id ? {...t, status: e.target.value} : t
-                                ));
-                              }}
-                              className="border rounded-lg px-3 py-1.5 text-sm focus:ring-blue-500 focus:border-blue-500"
-                            >
-                              <option value="pending">Pending</option>
-                              <option value="in-progress">In Progress</option>
-                              <option value="completed">Completed</option>
-                            </select>
-                            
-                            {/* Comments Section */}
-                            <div className="mt-6 w-full">
-                              <h4 className="text-sm font-medium text-gray-500 mb-3">Comments</h4>
-                              <div className="space-y-3">
-                                {comments[task.id]?.map(comment => (
-                                  <div key={comment.id} className="bg-white p-3 rounded-lg border border-gray-200">
-                                    <div className="flex justify-between items-start">
-                                      <div className="flex-1">
-                                        <p className="text-sm text-gray-900">{comment.comment_text}</p>
-                                        <p className="text-xs text-gray-500 mt-1">
-                                          {comment.user?.full_name || comment.user?.username} • {new Date(comment.timestamp).toLocaleString()}
-                                        </p>
-                                      </div>
-                                      <button
-                                        onClick={() => handleDeleteComment(comment.id, task.id)}
-                                        className="text-red-500 hover:text-red-700 ml-2"
-                                      >
-                                        <FaTrash className="w-3 h-3" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                ))}
-                                <div className="flex space-x-2">
-                                  <input
-                                    type="text"
-                                    value={newComment}
-                                    onChange={(e) => setNewComment(e.target.value)}
-                                    placeholder="Add a comment..."
-                                    className="flex-1 border rounded-lg px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
-                                    onKeyPress={(e) => {
-                                      if (e.key === 'Enter') {
-                                        handleAddComment(task.id);
-                                      }
-                                    }}
-                                  />
-                                  <button
-                                    onClick={() => handleAddComment(task.id)}
-                                    className="px-3 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors"
-                                  >
-                                    Add
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                            
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedTask(task);
-                              }}
-                              className="px-3 py-1.5 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors"
-                            >
-                              View Full Details
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
                   </React.Fragment>
                 ))}
               </tbody>
@@ -691,12 +619,14 @@ const TaskList = ({ showFormInitially = false }) => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50"
+            onClick={() => setSelectedTask(null)}
           >
             <motion.div
               initial={{ scale: 0.95, y: 20 }}
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 20 }}
-              className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto"
+              className="bg-white rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
             >
               <div className="p-6">
                 <div className="flex justify-between items-start">
@@ -704,20 +634,19 @@ const TaskList = ({ showFormInitially = false }) => {
                   <button 
                     onClick={() => setSelectedTask(null)}
                     className="text-gray-400 hover:text-gray-500 transition-colors"
+                    type="button"
                   >
                     <FaTimes className="w-5 h-5" />
                   </button>
                 </div>
                 
                 <div className="mt-6 space-y-6">
-                  {selectedTask.description && (
-                    <div>
-                      <h4 className="text-sm font-medium text-gray-500 mb-2">Description</h4>
-                      <p className="text-gray-600 bg-gray-50 p-3 rounded-lg">
-                        {selectedTask.description}
-                      </p>
-                    </div>
-                  )}
+                  <div>
+                    <h4 className="text-sm font-medium text-gray-500 mb-2">Description</h4>
+                    <p className="text-gray-600 bg-gray-50 p-3 rounded-lg">
+                      {selectedTask.description || 'No description provided'}
+                    </p>
+                  </div>
                   
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
@@ -730,9 +659,10 @@ const TaskList = ({ showFormInitially = false }) => {
                         }}
                         className="block w-full rounded-lg border border-gray-300 shadow-sm py-2 px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
                       >
-                        <option value="pending">Pending</option>
-                        <option value="in-progress">In Progress</option>
+                        <option value="not_started">Not Started</option>
+                        <option value="in_progress">In Progress</option>
                         <option value="completed">Completed</option>
+                        <option value="missed">Missed</option>
                       </select>
                     </div>
                     
@@ -771,6 +701,83 @@ const TaskList = ({ showFormInitially = false }) => {
                         <TypeBadge type={selectedTask.type} />
                       </div>
                     )}
+
+                    <div>
+                      <h4 className="text-sm font-medium text-gray-500 mb-2">Created</h4>
+                      <div className="flex items-center text-gray-600">
+                        <FaRegCalendarAlt className="mr-2 text-gray-400" />
+                        {selectedTask.created_at ? new Date(selectedTask.created_at).toLocaleString() : '—'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h4 className="text-sm font-medium text-gray-500 mb-2">Completed</h4>
+                      <div className="flex items-center text-gray-600">
+                        <FaCheckCircle className="mr-2 text-green-500" />
+                        {selectedTask.completed_at ? new Date(selectedTask.completed_at).toLocaleString() : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Comments */}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <h4 className="text-sm font-medium text-gray-500">Comments</h4>
+                      <span className="text-xs text-gray-400">
+                        {(Array.isArray(comments[selectedTask.id]) ? comments[selectedTask.id].length : 0)} total
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {(Array.isArray(comments[selectedTask.id]) ? comments[selectedTask.id] : []).length === 0 ? (
+                        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 text-sm text-gray-600">
+                          No comments yet.
+                        </div>
+                      ) : (
+                        (Array.isArray(comments[selectedTask.id]) ? comments[selectedTask.id] : []).map((comment) => (
+                          <div key={comment.id} className="bg-white p-4 rounded-lg border border-gray-200">
+                            <div className="flex justify-between items-start gap-3">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm text-gray-900 break-words">{comment.comment_text}</p>
+                                <p className="text-xs text-gray-500 mt-2">
+                                  {formatUserName(comment.user)} • {comment.timestamp ? new Date(comment.timestamp).toLocaleString() : ''}
+                                </p>
+                              </div>
+                              <button
+                                onClick={() => handleDeleteComment(comment.id, selectedTask.id)}
+                                className="text-red-500 hover:text-red-700"
+                                title="Delete comment"
+                                type="button"
+                              >
+                                <FaTrash className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={newComment}
+                          onChange={(e) => setNewComment(e.target.value)}
+                          placeholder="Add a comment..."
+                          className="flex-1 border rounded-lg px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              handleAddComment(selectedTask.id);
+                            }
+                          }}
+                        />
+                        <button
+                          onClick={() => handleAddComment(selectedTask.id)}
+                          className="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors"
+                          type="button"
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 
@@ -784,6 +791,7 @@ const TaskList = ({ showFormInitially = false }) => {
                       setSelectedTask(null);
                     }}
                     className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                    type="button"
                   >
                     Edit Task
                   </motion.button>
@@ -792,6 +800,7 @@ const TaskList = ({ showFormInitially = false }) => {
                     whileTap={{ scale: 0.98 }}
                     onClick={() => setSelectedTask(null)}
                     className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+                    type="button"
                   >
                     Close
                   </motion.button>

@@ -7,7 +7,8 @@ const RegisterPage = () => {
   const [formData, setFormData] = useState({
     username: '',
     email: '',
-    full_name: '',
+    first_name: '',
+    last_name: '',
     password: '',
     role: 'staff',
     department: '',
@@ -33,10 +34,8 @@ const RegisterPage = () => {
       await login(formData.username, formData.password);
       navigate('/login');
     } catch (err) {
-      setError(err.response?.data?.detail || 
-              err.response?.data?.message || 
-              'Registration failed. Please check your information and try again.');
-      console.error('Registration error:', err.response?.data);
+      setError(err.message || 'Registration failed. Please check your information and try again.');
+      console.error('Registration error:', err);
     } finally {
       setIsLoading(false);
     }
@@ -103,21 +102,39 @@ const RegisterPage = () => {
                 disabled={isLoading}
               />
             </div>
-            <div>
-              <label htmlFor="full_name" className="block text-sm font-medium text-gray-700 mb-1">
-                Full Name
-              </label>
-              <input
-                id="full_name"
-                name="full_name"
-                type="text"
-                required
-                className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition duration-300"
-                placeholder="Your full name"
-                value={formData.full_name}
-                onChange={handleChange}
-                disabled={isLoading}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="first_name" className="block text-sm font-medium text-gray-700 mb-1">
+                  First Name
+                </label>
+                <input
+                  id="first_name"
+                  name="first_name"
+                  type="text"
+                  required
+                  className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition duration-300"
+                  placeholder="First name"
+                  value={formData.first_name}
+                  onChange={handleChange}
+                  disabled={isLoading}
+                />
+              </div>
+              <div>
+                <label htmlFor="last_name" className="block text-sm font-medium text-gray-700 mb-1">
+                  Last Name
+                </label>
+                <input
+                  id="last_name"
+                  name="last_name"
+                  type="text"
+                  required
+                  className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition duration-300"
+                  placeholder="Last name"
+                  value={formData.last_name}
+                  onChange={handleChange}
+                  disabled={isLoading}
+                />
+              </div>
             </div>
             <div>
               <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">

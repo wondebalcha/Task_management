@@ -30,7 +30,7 @@ class UserAdmin(DjangoUserAdmin):
 
 	add_fieldsets = (
 		(None, {
-			'class': ('wide',),
+			'classes': ('wide',),
 			'fields': (
 				'username', 'password1', 'password2',
 				'first_name', 'last_name', 'email',

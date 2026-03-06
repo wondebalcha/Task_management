@@ -8,7 +8,8 @@ const Profile = () => {
   const [editing, setEditing] = useState(false);
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [formData, setFormData] = useState({
-    full_name: '',
+    first_name: '',
+    last_name: '',
     email: '',
     department: ''
   });
@@ -28,7 +29,8 @@ const Profile = () => {
         const profileData = await getProfile();
         setProfile(profileData);
         setFormData({
-          full_name: profileData.full_name,
+          first_name: profileData.first_name || '',
+          last_name: profileData.last_name || '',
           email: profileData.email,
           department: profileData.department || ''
         });
@@ -215,7 +217,9 @@ const Profile = () => {
                 )}
               </div>
               
-              <h2 className="text-xl font-bold text-gray-800 text-center">{profile.full_name}</h2>
+              <h2 className="text-xl font-bold text-gray-800 text-center">
+                {profile.full_name || `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || profile.username}
+              </h2>
               <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium mt-2 ${
                 profile.role === 'admin' 
                   ? 'bg-purple-100 text-purple-800' 
@@ -355,11 +359,23 @@ const Profile = () => {
                       </div>
                       
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">First Name</label>
                         <input
                           type="text"
-                          name="full_name"
-                          value={formData.full_name}
+                          name="first_name"
+                          value={formData.first_name}
+                          onChange={handleInputChange}
+                          required
+                          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Last Name</label>
+                        <input
+                          type="text"
+                          name="last_name"
+                          value={formData.last_name}
                           onChange={handleInputChange}
                           required
                           className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
@@ -443,7 +459,9 @@ const Profile = () => {
                       
                       <div className="bg-gray-50 p-4 rounded-lg">
                         <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1">Full Name</label>
-                        <p className="text-gray-900 font-medium">{profile.full_name}</p>
+                        <p className="text-gray-900 font-medium">
+                          {profile.full_name || `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || 'Not specified'}
+                        </p>
                       </div>
                       
                       <div className="bg-gray-50 p-4 rounded-lg">

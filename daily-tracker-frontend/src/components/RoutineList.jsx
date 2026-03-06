@@ -10,6 +10,57 @@ import RoutineForm from './RoutineForm';
 import { FaPlus, FaCalendarAlt, FaEdit, FaTrash, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 import { FiLoader } from 'react-icons/fi';
 
+const weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+const parseDateOnlyLocal = (dateStr) => {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  // Force local-time parsing for date-only values to avoid timezone shifts.
+  return new Date(`${dateStr}T00:00:00`);
+};
+
+const formatRecurrence = (routine) => {
+  const recurrence = routine?.recurrence || 'once';
+  if (recurrence === 'once') return 'Once';
+
+  if (recurrence === 'daily') {
+    const days = Array.isArray(routine?.days_of_week) ? routine.days_of_week : [];
+    if (!days.length) return 'Daily (Every day)';
+    const labels = days
+      .slice()
+      .sort((a, b) => a - b)
+      .map((d) => weekdayLabels[d])
+      .filter(Boolean)
+      .join(', ');
+    return `Daily (${labels})`;
+  }
+
+  if (recurrence === 'weekly') {
+    const days = Array.isArray(routine?.days_of_week) ? routine.days_of_week : [];
+    const labels = days
+      .slice()
+      .sort((a, b) => a - b)
+      .map((d) => weekdayLabels[d])
+      .filter(Boolean)
+      .join(', ');
+    return labels ? `Weekly (${labels})` : 'Weekly';
+  }
+
+  if (recurrence === 'monthly') {
+    const anchor = parseDateOnlyLocal(routine?.date);
+    const dom = routine?.day_of_month || (anchor ? anchor.getDate() : '');
+    return `Monthly (Day ${dom})`;
+  }
+
+  if (recurrence === 'yearly') {
+    const anchor = parseDateOnlyLocal(routine?.date);
+    const month = routine?.yearly_month || (anchor ? anchor.getMonth() + 1 : '');
+    const day = routine?.yearly_day || (anchor ? anchor.getDate() : '');
+    return `Yearly (${month}/${day})`;
+  }
+
+  return recurrence;
+};
+
 const RoutineList = () => {
   const [routines, setRoutines] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,12 +81,13 @@ const RoutineList = () => {
         setLoading(true);
         setError(null);
         const response = await getRoutines(pagination.currentPage);
-        
-        setRoutines(response.results);
+
+        const results = Array.isArray(response) ? response : (response?.results || []);
+        setRoutines(results);
         setPagination({
-          count: response.count,
-          next: response.next,
-          previous: response.previous,
+          count: response?.count ?? results.length,
+          next: response?.next ?? null,
+          previous: response?.previous ?? null,
           currentPage: pagination.currentPage
         });
       } catch (error) {
@@ -185,7 +237,21 @@ const RoutineList = () => {
                 <div className="p-5 sm:p-6">
                   <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
                     <div className="flex-1">
-                      <h3 className="text-lg font-semibold text-gray-800">{routine.name}</h3>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-lg font-semibold text-gray-800">{routine.name}</h3>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-700">
+                              {formatRecurrence(routine)}
+                            </span>
+                            {routine.is_due_today && (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                Due today
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                       {routine.description && (
                         <p className="mt-1 text-gray-600">{routine.description}</p>
                       )}
@@ -224,12 +290,22 @@ const RoutineList = () => {
                   </div>
                   <div className="mt-4 flex items-center text-sm text-gray-500">
                     <FaCalendarAlt className="flex-shrink-0 mr-2 h-4 w-4 text-gray-400" />
-                    {new Date(routine.date).toLocaleDateString('en-US', { 
-                      weekday: 'short', 
-                      year: 'numeric', 
-                      month: 'short', 
-                      day: 'numeric' 
-                    })}
+                    {routine.recurrence === 'once' ? (
+                      <span>
+                        Date: {parseDateOnlyLocal(routine.date)?.toLocaleDateString('en-US', {
+                          weekday: 'short',
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric'
+                        })}
+                      </span>
+                    ) : (
+                      <span>
+                        Next: {routine.next_due_date
+                          ? parseDateOnlyLocal(routine.next_due_date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                          : '—'}
+                      </span>
+                    )}
                     <span className="ml-4 text-xs text-gray-400">
                       Created: {new Date(routine.created_at).toLocaleString()}
                     </span>

@@ -100,6 +100,48 @@ class RoutineViewSet(viewsets.ModelViewSet):
         user = User.objects.get(pk=self.request.user.pk)
         serializer.save(user=user)
 
+    @action(detail=False, methods=['get'], url_path='due_today')
+    def due_today(self, request):
+        """Return routines due today for the authenticated user and create notifications.
+
+        Dedupe is enforced per routine per day using Routine.last_notified_on.
+        """
+        user = request.user
+        if not user.is_authenticated:
+            return Response({'results': [], 'created_notifications': 0})
+
+        today = timezone.localdate()
+        qs = Routine.objects.filter(user=user, is_active=True)
+
+        due_routines = []
+        created_count = 0
+        for routine in qs:
+            if not routine.is_due_on(today):
+                continue
+            due_routines.append(routine)
+
+            if routine.last_notified_on == today:
+                continue
+
+            Notification.objects.create(
+                user=user,
+                notification_type='routine_due',
+                title=f"Routine Due: {routine.name}",
+                message=routine.description or f"Your routine '{routine.name}' is due today.",
+                related_routine=routine,
+            )
+            routine.last_notified_on = today
+            routine.save(update_fields=['last_notified_on'])
+            created_count += 1
+
+        serializer = self.get_serializer(due_routines, many=True)
+        return Response({'results': serializer.data, 'created_notifications': created_count})
+
+    @action(detail=False, methods=['get'])
+    def report(self, request):
+        qs = self.get_queryset().values('date').annotate(count=Count('id')).order_by('date')
+        return Response(list(qs))
+
 class TaskViewSet(viewsets.ModelViewSet):
     serializer_class = TaskSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -159,7 +201,7 @@ class TaskViewSet(viewsets.ModelViewSet):
     def summary(self, request):
         user = self.request.user
         if getattr(user, 'role', 'staff') in ['admin', 'supervisor']:
-            qs = Task.objects.values('user__username').annotate(
+            qs = Task.objects.for_user_or_team(user).values('user__username').annotate(
                 total=Count('id'),
                 completed=Count('id', filter=Q(status='completed')),
                 missed=Count('id', filter=Q(status='missed')),

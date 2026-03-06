@@ -47,9 +47,13 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+
+    const requestUrl = originalRequest?.url || '';
+    const isAuthRefreshRequest = requestUrl.includes('token/refresh/');
+    const isAuthTokenRequest = requestUrl.includes('auth/token/') || requestUrl.includes('token/');
     
     // If 401 and we haven't already retried
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRefreshRequest) {
       originalRequest._retry = true;
       
       try {
@@ -60,10 +64,9 @@ api.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${access}`;
         return api(originalRequest);
       } catch (refreshError) {
-        // If refresh fails, clear storage and redirect to login
+        // If refresh fails, clear storage; UI routing should handle the rest
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
-        window.location.href = '/login';
         return Promise.reject(refreshError);
       }
     }

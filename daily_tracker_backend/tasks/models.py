@@ -1,9 +1,11 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser, Group, Permission
 from django.utils import timezone
+from django.core.exceptions import ValidationError
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 import datetime
+from typing import Optional
 
 
 # ----------------------------
@@ -87,7 +89,7 @@ class NotificationManager(models.Manager):
     def get_queryset(self):
         return (
             NotificationQuerySet(self.model, using=self._db)
-            .select_related("user", "related_task")
+            .select_related("user", "related_task", "related_routine")
         )
 
     def unread_for_user(self, user):
@@ -181,10 +183,40 @@ class Team(models.Model):
 
 
 class Routine(models.Model):
+    RECURRENCE_CHOICES = (
+        ('once', 'Once'),
+        ('daily', 'Daily'),
+        ('weekly', 'Weekly'),
+        ('monthly', 'Monthly'),
+        ('yearly', 'Yearly'),
+    )
+
     user = models.ForeignKey('User', on_delete=models.CASCADE, related_name='routines')
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True)
+    # Start date / anchor date (kept as `date` for backward compatibility)
     date = models.DateField()
+
+    recurrence = models.CharField(
+        max_length=10,
+        choices=RECURRENCE_CHOICES,
+        default='once',
+        help_text='How this routine repeats over time.',
+    )
+
+    # For daily/weekly recurrence: list of weekdays (0=Mon ... 6=Sun). Empty means "every day" for daily.
+    days_of_week = models.JSONField(default=list, blank=True)
+
+    # For monthly recurrence: which day of month (1..31). When null, uses anchor date's day.
+    day_of_month = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    # For yearly recurrence: month/day (e.g. birthday). When null, uses anchor date's month/day.
+    yearly_month = models.PositiveSmallIntegerField(null=True, blank=True)
+    yearly_day = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    is_active = models.BooleanField(default=True)
+    last_notified_on = models.DateField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -196,6 +228,83 @@ class Routine(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.date})"
+
+    def clean(self):
+        super().clean()
+
+        if self.recurrence in ['daily', 'weekly']:
+            if self.days_of_week is None:
+                self.days_of_week = []
+            if not isinstance(self.days_of_week, list):
+                raise ValidationError({'days_of_week': 'days_of_week must be a list.'})
+            for v in self.days_of_week:
+                if not isinstance(v, int) or v < 0 or v > 6:
+                    raise ValidationError({'days_of_week': 'Weekdays must be integers 0..6 (Mon..Sun).'})
+            if self.recurrence == 'weekly' and len(self.days_of_week) == 0:
+                raise ValidationError({'days_of_week': 'Select at least one weekday for weekly routines.'})
+
+        if self.recurrence == 'monthly':
+            dom = self.day_of_month or (self.date.day if self.date else None)
+            if dom is None or dom < 1 or dom > 31:
+                raise ValidationError({'day_of_month': 'day_of_month must be between 1 and 31.'})
+
+        if self.recurrence == 'yearly':
+            month = self.yearly_month or (self.date.month if self.date else None)
+            day = self.yearly_day or (self.date.day if self.date else None)
+            if month is None or month < 1 or month > 12:
+                raise ValidationError({'yearly_month': 'yearly_month must be between 1 and 12.'})
+            if day is None or day < 1 or day > 31:
+                raise ValidationError({'yearly_day': 'yearly_day must be between 1 and 31.'})
+
+            # Validate actual calendar day (e.g., Feb 30 invalid)
+            try:
+                datetime.date(2000, month, day)
+            except ValueError:
+                raise ValidationError({'yearly_day': 'Invalid month/day combination.'})
+
+    def is_due_on(self, on_date: datetime.date) -> bool:
+        """Return True if this routine occurs on the given date."""
+        if not self.is_active:
+            return False
+        if not self.date:
+            return False
+        if on_date < self.date:
+            return False
+
+        if self.recurrence == 'once':
+            return on_date == self.date
+
+        if self.recurrence == 'daily':
+            if not self.days_of_week:
+                return True
+            return on_date.weekday() in self.days_of_week
+
+        if self.recurrence == 'weekly':
+            return on_date.weekday() in (self.days_of_week or [])
+
+        if self.recurrence == 'monthly':
+            dom = self.day_of_month or self.date.day
+            return on_date.day == dom
+
+        if self.recurrence == 'yearly':
+            month = self.yearly_month or self.date.month
+            day = self.yearly_day or self.date.day
+            return on_date.month == month and on_date.day == day
+
+        return False
+
+    def next_due_after(self, after_date: datetime.date) -> Optional[datetime.date]:
+        """Return the next due date strictly after `after_date` (bounded search)."""
+        if not self.is_active or not self.date:
+            return None
+
+        start = max(self.date, after_date + datetime.timedelta(days=1))
+        # Bound search to 370 days to avoid infinite loops.
+        for i in range(0, 370):
+            candidate = start + datetime.timedelta(days=i)
+            if self.is_due_on(candidate):
+                return candidate
+        return None
 
 
 class Task(models.Model):
@@ -357,6 +466,7 @@ class Notification(models.Model):
         ('comment_added', 'Comment Added'),
         ('task_assigned', 'Task Assigned'),
         ('status_changed', 'Task Status Changed'),
+        ('routine_due', 'Routine Due'),
     )
 
     user = models.ForeignKey('User', on_delete=models.CASCADE, related_name='notifications')
@@ -366,6 +476,7 @@ class Notification(models.Model):
     is_read = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     related_task = models.ForeignKey(Task, on_delete=models.CASCADE, null=True, blank=True, related_name='notifications')
+    related_routine = models.ForeignKey('Routine', on_delete=models.CASCADE, null=True, blank=True, related_name='notifications')
 
     objects = NotificationManager()
 
@@ -436,11 +547,13 @@ def cache_previous_task_status(sender, instance, **kwargs):
         instance._previous_status = None
         return
 
-    try:
-        previous = sender.objects.only('status').get(pk=instance.pk)
-        instance._previous_status = previous.status
-    except sender.DoesNotExist:
-        instance._previous_status = None
+    # IMPORTANT:
+    # `Task.objects` uses a manager with `select_related(...)`. Combining that with
+    # `only('status')` can raise: "Field Task.user cannot be both deferred and traversed
+    # using select_related at the same time." Reading the scalar value avoids the issue.
+    instance._previous_status = (
+        sender.objects.filter(pk=instance.pk).values_list('status', flat=True).first()
+    )
 
 
 @receiver(post_save, sender=Task)

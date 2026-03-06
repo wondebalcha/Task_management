@@ -6,18 +6,99 @@ const RoutineForm = ({ routine, onSubmit, onCancel }) => {
   const [formData, setFormData] = useState({
     name: '',
     description: '',
-    date: new Date().toISOString().split('T')[0]
+    date: new Date().toISOString().split('T')[0],
+    recurrence: 'daily',
+    days_of_week: [],
+    day_of_month: '',
+    yearly_month: '',
+    yearly_day: ''
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
+
+  const toDateInputValue = (dateObj) => {
+    if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return '';
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const addDays = (dateObj, days) => {
+    const d = new Date(dateObj);
+    d.setDate(d.getDate() + days);
+    return d;
+  };
+
+  const nextDateMatchingWeekdays = (startDate, allowedWeekdays, includeStart = true) => {
+    if (!(startDate instanceof Date) || Number.isNaN(startDate.getTime())) return null;
+    const set = new Set((allowedWeekdays || []).filter((v) => typeof v === 'number'));
+    if (set.size === 0) return null;
+    const base = includeStart ? startDate : addDays(startDate, 1);
+    for (let i = 0; i < 14; i += 1) {
+      const candidate = addDays(base, i);
+      // JS: 0=Sun..6=Sat. Convert to 0=Mon..6=Sun.
+      const js = candidate.getDay();
+      const weekdayMon0 = (js + 6) % 7;
+      if (set.has(weekdayMon0)) return candidate;
+    }
+    return null;
+  };
+
+  const daysInMonth = (year, monthIndex0) => new Date(year, monthIndex0 + 1, 0).getDate();
+
+  const nextDateMatchingDayOfMonth = (startDate, dayOfMonth) => {
+    if (!(startDate instanceof Date) || Number.isNaN(startDate.getTime())) return null;
+    const dom = Number(dayOfMonth);
+    if (!dom || dom < 1 || dom > 31) return null;
+
+    let y = startDate.getFullYear();
+    let m = startDate.getMonth();
+    // Try current month first if candidate is on/after startDate
+    for (let i = 0; i < 24; i += 1) {
+      const dim = daysInMonth(y, m);
+      if (dom <= dim) {
+        const candidate = new Date(y, m, dom);
+        if (candidate.getTime() >= startDate.getTime()) return candidate;
+      }
+      m += 1;
+      if (m > 11) { m = 0; y += 1; }
+    }
+    return null;
+  };
+
+  const nextDateMatchingMonthDay = (startDate, month1, day) => {
+    if (!(startDate instanceof Date) || Number.isNaN(startDate.getTime())) return null;
+    const m1 = Number(month1);
+    const d = Number(day);
+    if (!m1 || m1 < 1 || m1 > 12) return null;
+    if (!d || d < 1 || d > 31) return null;
+
+    const y = startDate.getFullYear();
+    // Try this year then next year
+    for (let yr = y; yr <= y + 1; yr += 1) {
+      const candidate = new Date(yr, m1 - 1, d);
+      // invalid dates roll over; validate by re-checking
+      if (candidate.getMonth() !== (m1 - 1) || candidate.getDate() !== d) {
+        continue;
+      }
+      if (candidate.getTime() >= startDate.getTime()) return candidate;
+    }
+    return null;
+  };
 
   useEffect(() => {
     if (routine) {
       setFormData({
         name: routine.name,
         description: routine.description,
-        date: routine.date
+        date: routine.date,
+        recurrence: routine.recurrence || 'once',
+        days_of_week: Array.isArray(routine.days_of_week) ? routine.days_of_week : [],
+        day_of_month: routine.day_of_month ?? '',
+        yearly_month: routine.yearly_month ?? '',
+        yearly_day: routine.yearly_day ?? ''
       });
     }
   }, [routine]);
@@ -38,7 +119,24 @@ const RoutineForm = ({ routine, onSubmit, onCancel }) => {
   const validateForm = () => {
     const newErrors = {};
     if (!formData.name.trim()) newErrors.name = 'Name is required';
-    if (!formData.date) newErrors.date = 'Date is required';
+    if (formData.recurrence === 'once' && !formData.date) newErrors.date = 'Date is required';
+
+    if (formData.recurrence === 'weekly' && (!Array.isArray(formData.days_of_week) || formData.days_of_week.length === 0)) {
+      newErrors.days_of_week = 'Select at least one weekday';
+    }
+
+    if (formData.recurrence === 'monthly') {
+      const dom = Number(formData.day_of_month);
+      if (!dom || dom < 1 || dom > 31) newErrors.day_of_month = 'Enter a day 1-31';
+    }
+
+    if (formData.recurrence === 'yearly') {
+      const month = Number(formData.yearly_month);
+      const day = Number(formData.yearly_day);
+      if (!month || month < 1 || month > 12) newErrors.yearly_month = 'Select month';
+      if (!day || day < 1 || day > 31) newErrors.yearly_day = 'Enter a day 1-31';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -49,9 +147,75 @@ const RoutineForm = ({ routine, onSubmit, onCancel }) => {
     
     setIsSubmitting(true);
     try {
-      await onSubmit(formData);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      let anchorDateStr = formData.date;
+      if (formData.recurrence !== 'once') {
+        let anchor = null;
+
+        if (formData.recurrence === 'daily') {
+          const days = Array.isArray(formData.days_of_week) ? formData.days_of_week : [];
+          anchor = days.length > 0 ? nextDateMatchingWeekdays(today, days, true) : today;
+        } else if (formData.recurrence === 'weekly') {
+          anchor = nextDateMatchingWeekdays(today, formData.days_of_week, true);
+        } else if (formData.recurrence === 'monthly') {
+          anchor = nextDateMatchingDayOfMonth(today, formData.day_of_month);
+        } else if (formData.recurrence === 'yearly') {
+          anchor = nextDateMatchingMonthDay(today, formData.yearly_month, formData.yearly_day);
+        }
+
+        if (!anchor) {
+          setErrors(prev => ({ ...prev, date: 'Unable to compute routine date from selected type. Please check your inputs.' }));
+          return;
+        }
+        anchorDateStr = toDateInputValue(anchor);
+      }
+
+      const payload = {
+        name: formData.name,
+        description: formData.description,
+        date: anchorDateStr,
+        recurrence: formData.recurrence,
+      };
+
+      if (formData.recurrence === 'daily' || formData.recurrence === 'weekly') {
+        payload.days_of_week = Array.isArray(formData.days_of_week) ? formData.days_of_week : [];
+      }
+      if (formData.recurrence === 'monthly') {
+        payload.day_of_month = Number(formData.day_of_month);
+      }
+      if (formData.recurrence === 'yearly') {
+        payload.yearly_month = Number(formData.yearly_month);
+        payload.yearly_day = Number(formData.yearly_day);
+      }
+
+      await onSubmit(payload);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const weekdays = [
+    { label: 'Mon', value: 0 },
+    { label: 'Tue', value: 1 },
+    { label: 'Wed', value: 2 },
+    { label: 'Thu', value: 3 },
+    { label: 'Fri', value: 4 },
+    { label: 'Sat', value: 5 },
+    { label: 'Sun', value: 6 },
+  ];
+
+  const toggleWeekday = (weekdayValue) => {
+    setFormData(prev => {
+      const current = Array.isArray(prev.days_of_week) ? prev.days_of_week : [];
+      const exists = current.includes(weekdayValue);
+      const next = exists ? current.filter(v => v !== weekdayValue) : [...current, weekdayValue];
+      return { ...prev, days_of_week: next };
+    });
+
+    if (errors.days_of_week) {
+      setErrors(prev => ({ ...prev, days_of_week: '' }));
     }
   };
 
@@ -113,28 +277,180 @@ const RoutineForm = ({ routine, onSubmit, onCancel }) => {
           </div>
 
           <div>
-            <label htmlFor="date" className="block text-sm font-medium text-gray-700 mb-1 flex items-center">
-              Date <span className="text-red-500 ml-1">*</span>
-              {errors.date && (
-                <span className="ml-2 text-xs text-red-500 flex items-center">
-                  <FaInfoCircle className="mr-1" /> {errors.date}
-                </span>
-              )}
+            <label htmlFor="recurrence" className="block text-sm font-medium text-gray-700 mb-1">
+              Routine Type
             </label>
-            <div className="relative">
-              <input
-                type="date"
-                name="date"
-                id="date"
-                value={formData.date}
-                onChange={handleChange}
-                className={`mt-1 block w-full rounded-lg border ${errors.date ? 'border-red-300 focus:ring-red-500 focus:border-red-500' : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'} shadow-sm py-2 px-3 sm:text-sm transition-colors`}
-              />
-              <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
-                <FaCalendarAlt className="text-gray-400" />
+            <select
+              id="recurrence"
+              name="recurrence"
+              value={formData.recurrence}
+              onChange={(e) => {
+                const value = e.target.value;
+                setFormData(prev => {
+                  const next = {
+                    ...prev,
+                    recurrence: value,
+                    // reset dependent fields for clarity
+                    days_of_week: value === 'daily' || value === 'weekly' ? prev.days_of_week : [],
+                    day_of_month: value === 'monthly' ? prev.day_of_month : '',
+                    yearly_month: value === 'yearly' ? prev.yearly_month : '',
+                    yearly_day: value === 'yearly' ? prev.yearly_day : '',
+                  };
+                  return next;
+                });
+                setErrors(prev => ({ ...prev, days_of_week: '', day_of_month: '', yearly_month: '', yearly_day: '' }));
+              }}
+              className="mt-1 block w-full rounded-lg border border-gray-300 shadow-sm py-2 px-3 focus:ring-blue-500 focus:border-blue-500 sm:text-sm transition-colors"
+            >
+              <option value="once">Once (single date)</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+              <option value="yearly">Yearly</option>
+            </select>
+          </div>
+
+          {formData.recurrence === 'once' && (
+            <div>
+              <label htmlFor="date" className="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                Date <span className="text-red-500 ml-1">*</span>
+                {errors.date && (
+                  <span className="ml-2 text-xs text-red-500 flex items-center">
+                    <FaInfoCircle className="mr-1" /> {errors.date}
+                  </span>
+                )}
+              </label>
+              <div className="relative">
+                <input
+                  type="date"
+                  name="date"
+                  id="date"
+                  value={formData.date}
+                  onChange={handleChange}
+                  className={`mt-1 block w-full rounded-lg border ${errors.date ? 'border-red-300 focus:ring-red-500 focus:border-red-500' : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'} shadow-sm py-2 px-3 sm:text-sm transition-colors`}
+                />
+                <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
+                  <FaCalendarAlt className="text-gray-400" />
+                </div>
               </div>
             </div>
-          </div>
+          )}
+
+          {(formData.recurrence === 'daily' || formData.recurrence === 'weekly') && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-sm font-medium text-gray-700">
+                  Days
+                </label>
+                {errors.days_of_week && (
+                  <span className="text-xs text-red-500 flex items-center">
+                    <FaInfoCircle className="mr-1" /> {errors.days_of_week}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {weekdays.map((d) => {
+                  const active = Array.isArray(formData.days_of_week) && formData.days_of_week.includes(d.value);
+                  return (
+                    <button
+                      key={d.value}
+                      type="button"
+                      onClick={() => toggleWeekday(d.value)}
+                      className={`px-3 py-1.5 text-sm rounded-lg border transition-colors ${
+                        active
+                          ? 'bg-blue-50 border-blue-500 text-blue-700'
+                          : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {formData.recurrence === 'daily' && (
+                <p className="mt-2 text-xs text-gray-500">Leave unselected to run every day.</p>
+              )}
+              {formData.recurrence === 'weekly' && (
+                <p className="mt-2 text-xs text-gray-500">Select at least one day (e.g. Monday for “Monday to next Monday”).</p>
+              )}
+            </div>
+          )}
+
+          {formData.recurrence === 'monthly' && (
+            <div>
+              <label htmlFor="day_of_month" className="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                Day of Month
+                {errors.day_of_month && (
+                  <span className="ml-2 text-xs text-red-500 flex items-center">
+                    <FaInfoCircle className="mr-1" /> {errors.day_of_month}
+                  </span>
+                )}
+              </label>
+              <input
+                id="day_of_month"
+                name="day_of_month"
+                type="number"
+                min="1"
+                max="31"
+                value={formData.day_of_month}
+                onChange={handleChange}
+                className={`mt-1 block w-full rounded-lg border ${errors.day_of_month ? 'border-red-300 focus:ring-red-500 focus:border-red-500' : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'} shadow-sm py-2 px-3 sm:text-sm transition-colors`}
+                placeholder="e.g. 1"
+              />
+              <p className="mt-2 text-xs text-gray-500">Example: 1 means every month on the 1st.</p>
+            </div>
+          )}
+
+          {formData.recurrence === 'yearly' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="yearly_month" className="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                  Month
+                  {errors.yearly_month && (
+                    <span className="ml-2 text-xs text-red-500 flex items-center">
+                      <FaInfoCircle className="mr-1" /> {errors.yearly_month}
+                    </span>
+                  )}
+                </label>
+                <select
+                  id="yearly_month"
+                  name="yearly_month"
+                  value={formData.yearly_month}
+                  onChange={handleChange}
+                  className={`mt-1 block w-full rounded-lg border ${errors.yearly_month ? 'border-red-300 focus:ring-red-500 focus:border-red-500' : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'} shadow-sm py-2 px-3 sm:text-sm transition-colors`}
+                >
+                  <option value="">Select month</option>
+                  {Array.from({ length: 12 }).map((_, i) => (
+                    <option key={i + 1} value={i + 1}>{i + 1}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="yearly_day" className="block text-sm font-medium text-gray-700 mb-1 flex items-center">
+                  Day
+                  {errors.yearly_day && (
+                    <span className="ml-2 text-xs text-red-500 flex items-center">
+                      <FaInfoCircle className="mr-1" /> {errors.yearly_day}
+                    </span>
+                  )}
+                </label>
+                <input
+                  id="yearly_day"
+                  name="yearly_day"
+                  type="number"
+                  min="1"
+                  max="31"
+                  value={formData.yearly_day}
+                  onChange={handleChange}
+                  className={`mt-1 block w-full rounded-lg border ${errors.yearly_day ? 'border-red-300 focus:ring-red-500 focus:border-red-500' : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'} shadow-sm py-2 px-3 sm:text-sm transition-colors`}
+                  placeholder="e.g. 25"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs text-gray-500">Use for birthdays, holidays, ceremonies, and yearly events.</p>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end space-x-3 pt-4">
             <motion.button
