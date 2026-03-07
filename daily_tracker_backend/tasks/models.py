@@ -182,6 +182,30 @@ class Team(models.Model):
         return self.name
 
 
+class TeamMembership(models.Model):
+    """Optional metadata for a team member (e.g., role inside the team).
+
+    Membership itself is defined by Team.members; this model stores extra fields.
+    """
+
+    team = models.ForeignKey('Team', on_delete=models.CASCADE, related_name='member_roles')
+    user = models.ForeignKey('User', on_delete=models.CASCADE, related_name='team_roles')
+    role = models.CharField(max_length=50, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['team', 'user'], name='uniq_team_membership_user'),
+        ]
+        indexes = [
+            models.Index(fields=['team', 'user']),
+        ]
+
+    def __str__(self):
+        return f"{self.team.name}: {self.user.username}"
+
+
 class Routine(models.Model):
     RECURRENCE_CHOICES = (
         ('once', 'Once'),
@@ -307,6 +331,44 @@ class Routine(models.Model):
         return None
 
 
+class RoutineHistory(models.Model):
+    """Tracks routine completion (and future statuses) per occurrence date."""
+
+    STATUS_CHOICES = (
+        ('completed', 'Completed'),
+        ('missed', 'Missed'),
+    )
+
+    routine = models.ForeignKey('Routine', on_delete=models.CASCADE, related_name='history')
+    user = models.ForeignKey('User', on_delete=models.CASCADE, related_name='routine_history')
+    due_date = models.DateField(help_text='The occurrence date this history entry refers to.')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='completed')
+    completed_at = models.DateTimeField(null=True, blank=True)
+    completed_by = models.ForeignKey(
+        'User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='routine_history_actions',
+        help_text='Who marked this occurrence (optional).',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-due_date', '-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['routine', 'due_date'], name='uniq_routine_due_date'),
+        ]
+        indexes = [
+            models.Index(fields=['user', 'due_date']),
+            models.Index(fields=['routine', 'due_date']),
+        ]
+
+    def __str__(self):
+        return f"{self.routine.name} - {self.due_date} ({self.status})"
+
+
 class Task(models.Model):
     """Core task model with full lifecycle and assignment support."""
 
@@ -324,10 +386,24 @@ class Task(models.Model):
     TYPE_CHOICES = (
         ('work', 'Work'),
         ('personal', 'Personal'),
+        ('health', 'Health'),
+        ('education', 'Education'),
     )
 
     # Assignee / owner
     user = models.ForeignKey('User', on_delete=models.CASCADE, related_name='tasks')
+
+    # Optional team context for supervisor/team assignment workflows
+    team = models.ForeignKey('Team', on_delete=models.SET_NULL, null=True, blank=True, related_name='tasks')
+
+    # Subtask hierarchy (main tasks have parent_task = null)
+    parent_task = models.ForeignKey(
+        'self',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='subtasks',
+    )
 
     # Who created the task (may differ from assignee); optional for existing rows
     created_by = models.ForeignKey(
@@ -389,6 +465,8 @@ class Task(models.Model):
         ordering = ['-date', '-created_at']
         indexes = [
             models.Index(fields=['user', 'date']),
+            models.Index(fields=['team', 'date']),
+            models.Index(fields=['parent_task', 'date']),
             models.Index(fields=['status', 'date']),
             models.Index(fields=['priority', 'date']),
         ]

@@ -4,10 +4,12 @@ import {
   getRoutines, 
   createRoutine, 
   updateRoutine, 
-  deleteRoutine 
+  deleteRoutine,
+  completeRoutine,
+  getRoutineHistory,
 } from '../services/auth';
 import RoutineForm from './RoutineForm';
-import { FaPlus, FaCalendarAlt, FaEdit, FaTrash, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
+import { FaPlus, FaCalendarAlt, FaEdit, FaTrash, FaChevronLeft, FaChevronRight, FaCheckCircle, FaRegCircle, FaHistory } from 'react-icons/fa';
 import { FiLoader } from 'react-icons/fi';
 
 const weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -66,6 +68,12 @@ const RoutineList = () => {
   const [loading, setLoading] = useState(true);
   const [editingRoutine, setEditingRoutine] = useState(null);
   const [error, setError] = useState(null);
+  const [activeTab, setActiveTab] = useState('routines');
+  const [completingId, setCompletingId] = useState(null);
+  const [historyRoutineId, setHistoryRoutineId] = useState(null);
+  const [historyItems, setHistoryItems] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(null);
   const [pagination, setPagination] = useState({
     count: 0,
     next: null,
@@ -102,6 +110,36 @@ const RoutineList = () => {
     fetchRoutines();
   }, [pagination.currentPage]);
 
+  useEffect(() => {
+    if (activeTab !== 'history') return;
+    if (!historyRoutineId) {
+      const firstId = routines?.[0]?.id || null;
+      setHistoryRoutineId(firstId);
+      return;
+    }
+
+    let isMounted = true;
+    const fetchHistory = async () => {
+      try {
+        setHistoryLoading(true);
+        setHistoryError(null);
+        const response = await getRoutineHistory(historyRoutineId);
+        const items = Array.isArray(response) ? response : (response?.results || []);
+        if (!isMounted) return;
+        setHistoryItems(items);
+      } catch (e) {
+        if (!isMounted) return;
+        setHistoryError(e?.message || 'Failed to load routine history.');
+        setHistoryItems([]);
+      } finally {
+        if (isMounted) setHistoryLoading(false);
+      }
+    };
+
+    fetchHistory();
+    return () => { isMounted = false; };
+  }, [activeTab, historyRoutineId, routines]);
+
   const handleCreateRoutine = async (routineData) => {
     try {
       const newRoutine = await createRoutine(routineData);
@@ -137,6 +175,33 @@ const RoutineList = () => {
       setError('Failed to delete routine. Please try again.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleCompleteRoutine = async (routine) => {
+    if (!routine?.id) return;
+    if (!routine?.is_due_today) return;
+    if (routine?.is_completed_today) return;
+
+    try {
+      setCompletingId(routine.id);
+      const response = await completeRoutine(routine.id);
+      const updatedRoutine = response?.routine;
+      if (updatedRoutine?.id) {
+        setRoutines((prev) => prev.map((r) => (r.id === updatedRoutine.id ? updatedRoutine : r)));
+      }
+
+      // If user is on History tab for this routine, refresh list quickly
+      if (activeTab === 'history' && String(historyRoutineId) === String(routine.id)) {
+        const history = response?.history;
+        if (history?.id) {
+          setHistoryItems((prev) => [history, ...(Array.isArray(prev) ? prev : [])]);
+        }
+      }
+    } catch (e) {
+      setError(e?.message || 'Failed to complete routine.');
+    } finally {
+      setCompletingId(null);
     }
   };
 
@@ -186,10 +251,32 @@ const RoutineList = () => {
   return (
     <div className="max-w-4xl mx-auto p-4 sm:p-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
-        <h2 className="text-2xl font-bold text-gray-800 flex items-center">
+        <div className="flex flex-col gap-3">
+          <h2 className="text-2xl font-bold text-gray-800 flex items-center">
           <FaCalendarAlt className="w-6 h-6 mr-2 text-blue-500" />
-          My Routines <span className="ml-2 text-sm font-normal text-gray-500">(Total: {pagination.count})</span>
-        </h2>
+          My Routines
+          <span className="ml-2 text-sm font-normal text-gray-500">({pagination.count})</span>
+          </h2>
+
+          <div className="inline-flex items-center gap-1 bg-gray-100 rounded-lg p-1 w-fit">
+            <button
+              type="button"
+              onClick={() => setActiveTab('routines')}
+              className={`px-3 py-1.5 text-sm rounded-md transition-colors ${activeTab === 'routines' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+            >
+              Routines
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              className={`px-3 py-1.5 text-sm rounded-md transition-colors inline-flex items-center gap-2 ${activeTab === 'history' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+            >
+              <FaHistory className="text-gray-500" />
+              History
+            </button>
+          </div>
+        </div>
+
         <motion.button
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.95 }}
@@ -197,14 +284,83 @@ const RoutineList = () => {
             setEditingRoutine(null);
             setShowRoutineForm(true);
           }}
-          className="px-4 py-2 bg-gradient-to-r from-blue-600 to-blue-500 text-white rounded-lg hover:from-blue-700 hover:to-blue-600 flex items-center shadow-md transition-all"
+          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center shadow-sm transition-colors"
         >
           <FaPlus className="w-4 h-4 mr-2" />
           Add Routine
         </motion.button>
       </div>
 
-      {routines.length === 0 ? (
+      {activeTab === 'history' ? (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div>
+              <h3 className="text-lg font-semibold text-gray-900">Routine History</h3>
+              <p className="text-sm text-gray-500">See when a routine was completed.</p>
+            </div>
+
+            <div className="w-full sm:w-72">
+              <label className="block text-xs font-medium text-gray-600 mb-1">Routine</label>
+              <select
+                value={historyRoutineId || ''}
+                onChange={(e) => setHistoryRoutineId(e.target.value ? Number(e.target.value) : null)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+              >
+                <option value="" disabled>Select a routine</option>
+                {routines.map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {historyError && (
+            <div className="mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+              {historyError}
+            </div>
+          )}
+
+          {historyLoading ? (
+            <div className="flex justify-center items-center py-10 text-blue-500">
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
+                className="text-3xl"
+              >
+                <FiLoader />
+              </motion.div>
+            </div>
+          ) : historyItems.length === 0 ? (
+            <div className="text-sm text-gray-500 py-8 text-center">
+              No history yet for this routine.
+            </div>
+          ) : (
+            <div className="divide-y divide-gray-100">
+              {historyItems.map((item) => (
+                <div key={item.id} className="py-3 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-gray-900">
+                      {parseDateOnlyLocal(item.due_date)?.toLocaleDateString('en-US', {
+                        weekday: 'short',
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric'
+                      })}
+                    </div>
+                    <div className="text-xs text-gray-500">
+                      Status: {item.status}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <FaCheckCircle className="text-green-600" />
+                    <span className="text-gray-700">Done</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : routines.length === 0 ? (
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -224,7 +380,7 @@ const RoutineList = () => {
         </motion.div>
       ) : (
         <>
-          <div className="space-y-4 mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
             {routines.map(routine => (
               <motion.div 
                 key={routine.id}
@@ -232,48 +388,65 @@ const RoutineList = () => {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.2 }}
-                className="bg-white rounded-xl shadow-sm overflow-hidden hover:shadow-md transition-shadow"
+                className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow"
               >
-                <div className="p-5 sm:p-6">
-                  <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
-                    <div className="flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="text-lg font-semibold text-gray-800">{routine.name}</h3>
-                          <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-700">
-                              {formatRecurrence(routine)}
-                            </span>
-                            {routine.is_due_today && (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                                Due today
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                <div className="p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-base sm:text-lg font-semibold text-gray-900 break-words">
+                        {routine.name}
+                      </h3>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-700">
+                          {formatRecurrence(routine)}
+                        </span>
+                        {routine.is_due_today && (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                            Due today
+                          </span>
+                        )}
                       </div>
+
                       {routine.description && (
-                        <p className="mt-1 text-gray-600">{routine.description}</p>
+                        <p className="mt-2 text-sm text-gray-600 leading-snug break-words">
+                          {routine.description}
+                        </p>
                       )}
                     </div>
-                    <div className="flex space-x-2">
+
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      {routine.is_due_today && (
+                        <motion.button
+                          whileHover={{ scale: 1.05 }}
+                          whileTap={{ scale: 0.95 }}
+                          onClick={() => handleCompleteRoutine(routine)}
+                          disabled={completingId === routine.id || routine.is_completed_today}
+                          className={`p-2 rounded-lg transition-colors ${routine.is_completed_today ? 'text-green-600 bg-green-50' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'} ${completingId === routine.id ? 'opacity-60 cursor-not-allowed' : ''}`}
+                          aria-label={routine.is_completed_today ? `Routine ${routine.name} completed` : `Mark routine ${routine.name} done`}
+                          title={routine.is_completed_today ? 'Completed today' : 'Mark done'}
+                        >
+                          {routine.is_completed_today ? <FaCheckCircle /> : <FaRegCircle />}
+                        </motion.button>
+                      )}
                       <motion.button
-                        whileHover={{ scale: 1.1 }}
-                        whileTap={{ scale: 0.9 }}
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.95 }}
                         onClick={() => {
                           setEditingRoutine(routine);
                           setShowRoutineForm(true);
                         }}
-                        className="p-2 text-blue-600 hover:text-blue-800 rounded-full hover:bg-blue-50 transition-colors"
+                        className="p-2 text-blue-600 hover:text-blue-800 rounded-lg hover:bg-blue-50 transition-colors"
+                        aria-label={`Edit routine ${routine.name}`}
                         title="Edit"
                       >
                         <FaEdit />
                       </motion.button>
                       <motion.button
-                        whileHover={{ scale: 1.1 }}
-                        whileTap={{ scale: 0.9 }}
+                        whileHover={{ scale: 1.05 }}
+                        whileTap={{ scale: 0.95 }}
                         onClick={() => handleDeleteRoutine(routine.id)}
-                        className="p-2 text-red-600 hover:text-red-800 rounded-full hover:bg-red-50 transition-colors"
+                        className="p-2 text-red-600 hover:text-red-800 rounded-lg hover:bg-red-50 transition-colors"
+                        aria-label={`Delete routine ${routine.name}`}
                         title="Delete"
                         disabled={deletingId === routine.id}
                       >
@@ -288,27 +461,32 @@ const RoutineList = () => {
                       </motion.button>
                     </div>
                   </div>
-                  <div className="mt-4 flex items-center text-sm text-gray-500">
-                    <FaCalendarAlt className="flex-shrink-0 mr-2 h-4 w-4 text-gray-400" />
-                    {routine.recurrence === 'once' ? (
-                      <span>
-                        Date: {parseDateOnlyLocal(routine.date)?.toLocaleDateString('en-US', {
-                          weekday: 'short',
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric'
-                        })}
-                      </span>
-                    ) : (
-                      <span>
-                        Next: {routine.next_due_date
-                          ? parseDateOnlyLocal(routine.next_due_date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                          : '—'}
-                      </span>
-                    )}
-                    <span className="ml-4 text-xs text-gray-400">
+
+                  <div className="mt-3 pt-3 border-t border-gray-100 grid grid-cols-1 gap-1.5 text-sm text-gray-600">
+                    <div className="flex items-center">
+                      <FaCalendarAlt className="flex-shrink-0 mr-2 h-4 w-4 text-gray-400" />
+                      {routine.recurrence === 'once' ? (
+                        <span>
+                          Date:{' '}
+                          {parseDateOnlyLocal(routine.date)?.toLocaleDateString('en-US', {
+                            weekday: 'short',
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric'
+                          })}
+                        </span>
+                      ) : (
+                        <span>
+                          Next:{' '}
+                          {routine.next_due_date
+                            ? parseDateOnlyLocal(routine.next_due_date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                            : '—'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-gray-400">
                       Created: {new Date(routine.created_at).toLocaleString()}
-                    </span>
+                    </div>
                   </div>
                 </div>
               </motion.div>
@@ -320,7 +498,7 @@ const RoutineList = () => {
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="flex justify-between items-center bg-white rounded-lg shadow-sm p-4"
+              className="flex justify-between items-center bg-white rounded-lg border border-gray-200 shadow-sm p-4"
             >
               <motion.button
                 whileHover={{ scale: !pagination.previous ? 1 : 1.05 }}

@@ -139,7 +139,17 @@ export const createTask = async (taskData) => {
     const response = await api.post('tasks/', taskData);
     return response.data;
   } catch (error) {
-    throw new Error('Failed to create task: ' + (error.response?.data?.detail || 'Invalid data'));
+    const data = error.response?.data;
+    let details = data?.detail || 'Invalid data';
+    if (data && typeof data === 'object' && !data.detail) {
+      details = Object.entries(data)
+        .map(([key, value]) => {
+          if (Array.isArray(value)) return `${key}: ${value.join(', ')}`;
+          return `${key}: ${String(value)}`;
+        })
+        .join(' | ');
+    }
+    throw new Error('Failed to create task: ' + details);
   }
 };
 
@@ -148,7 +158,17 @@ export const updateTask = async (id, taskData) => {
     const response = await api.patch(`tasks/${id}/`, taskData);
     return response.data;
   } catch (error) {
-    throw new Error('Failed to update task: ' + (error.response?.data?.detail || 'Invalid data'));
+    const data = error.response?.data;
+    let details = data?.detail || 'Invalid data';
+    if (data && typeof data === 'object' && !data.detail) {
+      details = Object.entries(data)
+        .map(([key, value]) => {
+          if (Array.isArray(value)) return `${key}: ${value.join(', ')}`;
+          return `${key}: ${String(value)}`;
+        })
+        .join(' | ');
+    }
+    throw new Error('Failed to update task: ' + details);
   }
 };
 
@@ -313,6 +333,31 @@ export const deleteRoutine = async (id) => {
   }
 };
 
+export const completeRoutine = async (id, date = null) => {
+  try {
+    const payload = date ? { date } : {};
+    const response = await api.post(`routines/${id}/complete/`, payload);
+    return response.data;
+  } catch (error) {
+    const data = error.response?.data;
+    const msg =
+      data?.date?.[0] ||
+      data?.detail ||
+      error.response?.data?.detail ||
+      'Server error';
+    throw new Error('Failed to complete routine: ' + msg);
+  }
+};
+
+export const getRoutineHistory = async (id) => {
+  try {
+    const response = await api.get(`routines/${id}/history/`);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch routine history');
+  }
+};
+
 // Comment Services
 export const getComments = async (taskId = null) => {
   try {
@@ -395,20 +440,113 @@ export const changePassword = async (passwordData) => {
   }
 };
 
+export const getUsers = async (params = {}) => {
+  try {
+    const response = await api.get('users/', { params });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch users: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+// Team Services
+export const getTeams = async (params = {}) => {
+  try {
+    const response = await api.get('teams/', { params });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch teams: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+export const createTeam = async (teamData) => {
+  try {
+    const response = await api.post('teams/', teamData);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to create team: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const updateTeam = async (id, teamData) => {
+  try {
+    const response = await api.patch(`teams/${id}/`, teamData);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to update team: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const deleteTeam = async (id) => {
+  try {
+    await api.delete(`teams/${id}/`);
+    return { success: true };
+  } catch (error) {
+    throw new Error('Failed to delete team: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+export const getTeamMembers = async (teamId) => {
+  try {
+    const response = await api.get(`teams/${teamId}/members/`);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch team members: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
+export const addTeamMember = async (teamId, payload) => {
+  try {
+    const response = await api.post(`teams/${teamId}/members/add/`, payload);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to add member: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const removeTeamMember = async (teamId, payload) => {
+  try {
+    const response = await api.post(`teams/${teamId}/members/remove/`, payload);
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to remove member: ' + (error.response?.data?.detail || 'Invalid data'));
+  }
+};
+
+export const getMainTasks = async (params = {}) => {
+  try {
+    const response = await api.get('tasks/main/', { params });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch main tasks: ' + (error.response?.data?.detail || 'Server error'));
+  }
+};
+
 export default {
   // Auth
   login,
   logout,
   register,
   refreshToken,
-  
+
   // User
   getProfile,
   updateProfile,
+  getUsers,
   changePassword,
-  
+
+  // Teams
+  getTeams,
+  createTeam,
+  updateTeam,
+  deleteTeam,
+  getTeamMembers,
+  addTeamMember,
+  removeTeamMember,
+
   // Tasks
   getTasks,
+  getMainTasks,
   getTaskById,
   createTask,
   updateTask,
@@ -420,21 +558,23 @@ export default {
   getTeamTasks,
   getTaskReport,
   getRoutineReport,
-  
+
   // Routines
   getRoutines,
   createRoutine,
   updateRoutine,
   deleteRoutine,
   checkRoutinesDueToday,
-  
+  completeRoutine,
+  getRoutineHistory,
+
   // Comments
   getComments,
   createComment,
   deleteComment,
-  
+
   // Notifications
   getNotifications,
   markNotificationRead,
-  markAllNotificationsRead
+  markAllNotificationsRead,
 };

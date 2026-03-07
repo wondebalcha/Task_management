@@ -24,11 +24,29 @@
 // export default api;
 
 import axios from 'axios';
-import { refreshToken } from './auth';
 
 const api = axios.create({
   baseURL: 'http://localhost:8000/api/',
 });
+
+const refreshAccessToken = async () => {
+  const refresh = localStorage.getItem('refresh_token');
+  if (!refresh) {
+    throw new Error('No refresh token available');
+  }
+
+  // Use a plain axios call to avoid interceptor recursion.
+  const response = await axios.post('http://localhost:8000/api/token/refresh/', { refresh });
+  const access = response?.data?.access;
+  if (!access) {
+    throw new Error('Failed to refresh token');
+  }
+  localStorage.setItem('access_token', access);
+  if (response?.data?.refresh) {
+    localStorage.setItem('refresh_token', response.data.refresh);
+  }
+  return access;
+};
 
 // Request interceptor for adding token
 api.interceptors.request.use(
@@ -50,15 +68,13 @@ api.interceptors.response.use(
 
     const requestUrl = originalRequest?.url || '';
     const isAuthRefreshRequest = requestUrl.includes('token/refresh/');
-    const isAuthTokenRequest = requestUrl.includes('auth/token/') || requestUrl.includes('token/');
     
     // If 401 and we haven't already retried
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthRefreshRequest) {
       originalRequest._retry = true;
       
       try {
-        const { access } = await refreshToken();
-        localStorage.setItem('access_token', access);
+        const access = await refreshAccessToken();
         
         // Retry original request with new token
         originalRequest.headers.Authorization = `Bearer ${access}`;

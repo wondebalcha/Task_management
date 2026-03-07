@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
-from .models import Task, Routine, Comment, User, Notification
+from .models import Task, Routine, RoutineHistory, Comment, User, Team, TeamMembership, Notification
 from django.utils import timezone
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -42,6 +42,7 @@ class ChangePasswordSerializer(serializers.Serializer):
 class RoutineSerializer(serializers.ModelSerializer):
     is_due_today = serializers.SerializerMethodField(read_only=True)
     next_due_date = serializers.SerializerMethodField(read_only=True)
+    is_completed_today = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Routine
@@ -62,8 +63,9 @@ class RoutineSerializer(serializers.ModelSerializer):
             'updated_at',
             'is_due_today',
             'next_due_date',
+            'is_completed_today',
         ]
-        read_only_fields = ['user', 'created_at', 'updated_at', 'last_notified_on', 'is_due_today', 'next_due_date']
+        read_only_fields = ['user', 'created_at', 'updated_at', 'last_notified_on', 'is_due_today', 'next_due_date', 'is_completed_today']
 
     def get_is_due_today(self, obj):
         try:
@@ -78,36 +80,167 @@ class RoutineSerializer(serializers.ModelSerializer):
         except Exception:
             return None
 
-    def validate(self, attrs):
-        recurrence = attrs.get('recurrence', getattr(self.instance, 'recurrence', 'once'))
+    def get_is_completed_today(self, obj):
+        today = timezone.localdate()
+        completed_today_ids = self.context.get('completed_today_ids')
+        if isinstance(completed_today_ids, set):
+            return obj.id in completed_today_ids
 
-        if recurrence == 'weekly':
-            days = attrs.get('days_of_week', getattr(self.instance, 'days_of_week', []))
-            if not isinstance(days, list) or len(days) == 0:
-                raise serializers.ValidationError({'days_of_week': 'Select at least one weekday for weekly routines.'})
+        try:
+            return RoutineHistory.objects.filter(
+                routine=obj,
+                due_date=today,
+                status='completed',
+            ).exists()
+        except Exception:
+            return False
 
-        return attrs
 
-    def create(self, validated_data):
-        instance = Routine(**validated_data)
-        instance.full_clean()
-        instance.save()
-        return instance
+class RoutineHistorySerializer(serializers.ModelSerializer):
+    routine_name = serializers.CharField(source='routine.name', read_only=True)
 
-    def update(self, instance, validated_data):
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.full_clean()
-        instance.save()
-        return instance
+    class Meta:
+        model = RoutineHistory
+        fields = [
+            'id',
+            'routine',
+            'routine_name',
+            'user',
+            'due_date',
+            'status',
+            'completed_at',
+            'completed_by',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = [
+            'id',
+            'routine',
+            'routine_name',
+            'user',
+            'completed_at',
+            'completed_by',
+            'created_at',
+            'updated_at',
+        ]
+
+
+class TeamMemberSerializer(serializers.ModelSerializer):
+    full_name = serializers.SerializerMethodField(read_only=True)
+    role_in_team = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'first_name', 'last_name', 'full_name', 'email', 'role', 'department', 'photo', 'role_in_team']
+
+    def get_full_name(self, obj):
+        return obj.full_name
+
+    def get_role_in_team(self, obj):
+        team = self.context.get('team')
+        if not team:
+            return ''
+        try:
+            tm = TeamMembership.objects.filter(team=team, user=obj).only('role').first()
+            return tm.role if tm else ''
+        except Exception:
+            return ''
+
+
+class TeamSerializer(serializers.ModelSerializer):
+    supervisor_detail = UserSerializer(source='supervisor', read_only=True)
+    members_detail = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = Team
+        fields = ['id', 'name', 'department', 'supervisor', 'supervisor_detail', 'members', 'members_detail', 'created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at']
+
+    def get_members_detail(self, obj):
+        members = obj.members.all()
+        return TeamMemberSerializer(members, many=True, context={**self.context, 'team': obj}).data
+
+
+class TeamLiteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Team
+        fields = ['id', 'name', 'department', 'supervisor']
 
 class TaskSerializer(serializers.ModelSerializer):
+    user_detail = UserSerializer(source='user', read_only=True)
+    created_by_detail = UserSerializer(source='created_by', read_only=True)
+    assigned_by_detail = UserSerializer(source='assigned_by', read_only=True)
+    team_detail = TeamLiteSerializer(source='team', read_only=True)
+    subtasks = serializers.SerializerMethodField(read_only=True)
+
+    def get_subtasks(self, obj):
+        subtasks_qs = getattr(obj, 'subtasks', None)
+        if subtasks_qs is None:
+            return []
+
+        # Keep subtask payload small; include assignee details for UI.
+        return [
+            {
+                'id': st.id,
+                'title': st.title,
+                'description': st.description,
+                'date': st.date,
+                'start_time': st.start_time,
+                'end_time': st.end_time,
+                'priority': st.priority,
+                'status': st.status,
+                'type': st.type,
+                'is_completed': st.is_completed,
+                'completed_at': st.completed_at,
+                'created_at': st.created_at,
+                'updated_at': st.updated_at,
+                'team': st.team_id,
+                'parent_task': st.parent_task_id,
+                'user': st.user_id,
+                'user_detail': UserSerializer(st.user, context=self.context).data if st.user_id else None,
+            }
+            for st in subtasks_qs.all().order_by('created_at')
+        ]
+
     class Meta:
         model = Task
-        fields = '__all__'
-        # These fields are managed by the backend via signals/model logic
-        read_only_fields = [
+        fields = [
+            'id',
+            'title',
+            'description',
+            'date',
+            'start_time',
+            'end_time',
+            'priority',
+            'status',
+            'type',
+            'is_completed',
+            'completed_at',
+            'started_at',
+            'missed_at',
+            'created_at',
+            'updated_at',
+            'routine',
+            'team',
+            'team_detail',
+            'parent_task',
+            'subtasks',
             'user',
+            'created_by',
+            'assigned_by',
+            'user_detail',
+            'created_by_detail',
+            'assigned_by_detail',
+        ]
+
+        extra_kwargs = {
+            # Allow supervisors/admins to create main tasks without specifying assignee;
+            # TaskViewSet will assign the final user.
+            'user': {'required': False, 'allow_null': True},
+        }
+
+        # These fields are managed by backend lifecycle logic
+        read_only_fields = [
             'created_at',
             'updated_at',
             'is_completed',

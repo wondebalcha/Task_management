@@ -4,6 +4,7 @@ import {
   getTasks, 
   getTodayTasks, 
   getTaskHistory,
+  getMainTasks,
   createTask,
   updateTask,
   markTaskCompleted,
@@ -32,7 +33,8 @@ import {
   FaEllipsisV,
   FaRegCalendarAlt,
   FaRegClock,
-  FaTimes
+  FaTimes,
+  FaSitemap
 } from 'react-icons/fa';
 
 const TaskList = ({ showFormInitially = false }) => {
@@ -49,6 +51,8 @@ const TaskList = ({ showFormInitially = false }) => {
   const [showFilters, setShowFilters] = useState(false);
   const [comments, setComments] = useState({});
   const [newComment, setNewComment] = useState('');
+  const [mainTaskOptions, setMainTaskOptions] = useState([]);
+  const [expandedMainTasks, setExpandedMainTasks] = useState(() => new Set());
 
   const formatUserName = (user) => {
     if (!user) return 'Unknown';
@@ -121,21 +125,26 @@ const TaskList = ({ showFormInitially = false }) => {
       setLoading(true);
       setError(null);
       let taskData;
+      let mainTasksData;
       
       if (view === 'today') {
-        taskData = await getTodayTasks();
+        [taskData, mainTasksData] = await Promise.all([getTodayTasks(), getMainTasks()]);
         setTasks(Array.isArray(taskData) ? taskData : taskData?.results || []);
       } else if (view === 'history') {
-        taskData = await getTaskHistory();
+        [taskData, mainTasksData] = await Promise.all([getTaskHistory(), getMainTasks()]);
         setTasks(Array.isArray(taskData) ? taskData : taskData?.results || []);
       } else {
-        taskData = await getTasks();
+        [taskData, mainTasksData] = await Promise.all([getTasks(), getMainTasks()]);
         setTasks(Array.isArray(taskData) ? taskData : taskData?.results || []);
       }
+
+      const mains = Array.isArray(mainTasksData) ? mainTasksData : mainTasksData?.results || [];
+      setMainTaskOptions(mains);
     } catch (err) {
       console.error('Error fetching tasks:', err);
       setError('Failed to load tasks. Please try again.');
       setTasks([]);
+      setMainTaskOptions([]);
     } finally {
       setLoading(false);
     }
@@ -148,24 +157,24 @@ const TaskList = ({ showFormInitially = false }) => {
   // Task operations
   const handleCreateTask = async (taskData) => {
     try {
-      const newTask = await createTask(taskData);
-      setTasks(prev => [newTask, ...prev]);
+      await createTask(taskData);
+      await fetchTasks();
       setShowTaskForm(false);
     } catch (err) {
       console.error('Error creating task:', err);
-      setError('Failed to create task. Please try again.');
+      setError(err?.message || 'Failed to create task. Please try again.');
     }
   };
 
   const handleUpdateTask = async (taskData) => {
     try {
-      const updatedTask = await updateTask(editingTask.id, taskData);
-      setTasks(prev => prev.map(task => task.id === editingTask.id ? updatedTask : task));
+      await updateTask(editingTask.id, taskData);
+      await fetchTasks();
       setEditingTask(null);
       setShowTaskForm(false);
     } catch (err) {
       console.error('Error updating task:', err);
-      setError('Failed to update task. Please try again.');
+      setError(err?.message || 'Failed to update task. Please try again.');
     }
   };
 
@@ -176,10 +185,7 @@ const TaskList = ({ showFormInitially = false }) => {
       } else {
         await updateTask(taskId, { status: newStatus });
       }
-      
-      setTasks(prev => prev.map(task => 
-        task.id === taskId ? {...task, status: newStatus} : task
-      ));
+      await fetchTasks();
     } catch (err) {
       console.error('Error changing status:', err);
       setError('Failed to update status. Please try again.');
@@ -189,11 +195,20 @@ const TaskList = ({ showFormInitially = false }) => {
   const handleDeleteTask = async (id) => {
     try {
       await deleteTask(id);
-      setTasks(prev => prev.filter(task => task.id !== id));
+      await fetchTasks();
     } catch (err) {
       console.error('Error deleting task:', err);
       setError('Failed to delete task. Please try again.');
     }
+  };
+
+  const toggleExpandedMainTask = (taskId) => {
+    setExpandedMainTasks((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
   };
 
   // Sorting functionality
@@ -229,6 +244,59 @@ const TaskList = ({ showFormInitially = false }) => {
     
     return (titleMatch || descMatch) && priorityMatch;
   });
+
+  const visibleTaskRows = React.useMemo(() => {
+    const allTasksById = new Map(filteredTasks.map((task) => [task.id, task]));
+    const rows = [];
+    const renderedIds = new Set();
+
+    for (const task of filteredTasks) {
+      if (task.parent_task) continue;
+
+      const nested = Array.isArray(task.subtasks) ? task.subtasks : [];
+      const normalizedNested = nested
+        .map((st) => allTasksById.get(st.id) || st)
+        .filter((st) => {
+          if (!searchTerm && filterPriority === 'all') return true;
+          const titleMatch = st?.title?.toLowerCase().includes(searchTerm.toLowerCase());
+          const descMatch = st?.description?.toLowerCase().includes(searchTerm.toLowerCase());
+          const priorityMatch = filterPriority === 'all' || st?.priority === filterPriority;
+          return (titleMatch || descMatch) && priorityMatch;
+        });
+
+      const mainHasMatch = (() => {
+        const titleMatch = task.title?.toLowerCase().includes(searchTerm.toLowerCase());
+        const descMatch = task.description?.toLowerCase().includes(searchTerm.toLowerCase());
+        const priorityMatch = filterPriority === 'all' || task.priority === filterPriority;
+        return (titleMatch || descMatch) && priorityMatch;
+      })();
+
+      if (!mainHasMatch && normalizedNested.length === 0) continue;
+
+      rows.push({ task, level: 0 });
+      renderedIds.add(task.id);
+
+      if (expandedMainTasks.has(task.id)) {
+        for (const subtask of normalizedNested) {
+          rows.push({ task: subtask, level: 1, parentId: task.id, parentTitle: task.title });
+          renderedIds.add(subtask.id);
+        }
+      }
+    }
+
+    for (const task of filteredTasks) {
+      if (!task.parent_task || renderedIds.has(task.id)) continue;
+      const parent = allTasksById.get(task.parent_task);
+      rows.push({
+        task,
+        level: 1,
+        parentId: task.parent_task,
+        parentTitle: parent?.title || `Parent #${task.parent_task}`,
+      });
+    }
+
+    return rows;
+  }, [filteredTasks, expandedMainTasks, searchTerm, filterPriority]);
 
   const openTaskModal = async (task) => {
     setSelectedTask(task);
@@ -447,7 +515,7 @@ const TaskList = ({ showFormInitially = false }) => {
       </div>
 
       {/* Tasks List */}
-      {filteredTasks.length === 0 ? (
+      {visibleTaskRows.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-xl shadow-sm">
           <div className="mx-auto h-24 w-24 bg-gray-100 rounded-full flex items-center justify-center mb-4">
             <FaTasks className="h-12 w-12 text-gray-400" />
@@ -527,13 +595,40 @@ const TaskList = ({ showFormInitially = false }) => {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {filteredTasks.map((task) => (
-                  <React.Fragment key={task.id}>
+                {visibleTaskRows.map((row) => {
+                  const task = row.task;
+                  const level = row.level;
+                  const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+                  const isMain = !task.parent_task;
+                  const hasSubtasks = isMain && subtasks.length > 0;
+                  const isExpanded = expandedMainTasks.has(task.id);
+
+                  return (
+                  <React.Fragment key={`${task.id}-${level}`}>
                     <tr className="hover:bg-gray-50 transition-colors">
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center">
+                        <div className={`flex items-center ${level === 1 ? 'pl-6' : ''}`}>
+                          {hasSubtasks && (
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandedMainTask(task.id)}
+                              className="mr-2 text-gray-500 hover:text-gray-700"
+                              title={isExpanded ? 'Collapse subtasks' : 'Expand subtasks'}
+                            >
+                              {isExpanded ? <FaChevronDown className="h-3 w-3" /> : <FaChevronUp className="h-3 w-3" />}
+                            </button>
+                          )}
+                          {!hasSubtasks && level === 1 && <FaSitemap className="mr-2 h-3 w-3 text-gray-400" />}
                           <div className="text-sm font-medium text-gray-900">{task.title}</div>
+                          {level === 1 && (
+                            <span className="ml-2 text-[11px] px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">
+                              Subtask
+                            </span>
+                          )}
                         </div>
+                        {level === 1 && row.parentTitle && (
+                          <div className="text-xs text-gray-500 pl-6 mt-1">Parent: {row.parentTitle}</div>
+                        )}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex items-center">
@@ -604,7 +699,7 @@ const TaskList = ({ showFormInitially = false }) => {
                       </td>
                     </tr>
                   </React.Fragment>
-                ))}
+                )})}
               </tbody>
             </table>
           </div>
@@ -647,6 +742,31 @@ const TaskList = ({ showFormInitially = false }) => {
                       {selectedTask.description || 'No description provided'}
                     </p>
                   </div>
+
+                  {(selectedTask.parent_task || (Array.isArray(selectedTask.subtasks) && selectedTask.subtasks.length > 0)) && (
+                    <div>
+                      <h4 className="text-sm font-medium text-gray-500 mb-2">Hierarchy</h4>
+                      <div className="bg-gray-50 p-3 rounded-lg space-y-2">
+                        {selectedTask.parent_task && (
+                          <div className="text-sm text-gray-700">
+                            Parent Task: {tasks.find((t) => t.id === selectedTask.parent_task)?.title || `#${selectedTask.parent_task}`}
+                          </div>
+                        )}
+                        {Array.isArray(selectedTask.subtasks) && selectedTask.subtasks.length > 0 && (
+                          <div>
+                            <div className="text-xs text-gray-500 mb-1">Subtasks</div>
+                            <ul className="space-y-1">
+                              {selectedTask.subtasks.map((subtask) => (
+                                <li key={subtask.id} className="text-sm text-gray-700">
+                                  • {subtask.title}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
@@ -822,6 +942,7 @@ const TaskList = ({ showFormInitially = false }) => {
           >
             <TaskForm 
               task={editingTask}
+              mainTaskOptions={mainTaskOptions}
               onSubmit={editingTask ? handleUpdateTask : handleCreateTask}
               onCancel={() => {
                 setShowTaskForm(false);

@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.utils.translation import gettext_lazy as _
-from .models import Task, Routine, Comment, User, Team, Notification, ActivityLog
+from .models import Task, Routine, RoutineHistory, Comment, User, Team, TeamMembership, Notification, ActivityLog
 
 
 @admin.register(User)
@@ -43,7 +43,7 @@ class UserAdmin(DjangoUserAdmin):
 
 @admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
-	list_display = ('title', 'user', 'status', 'priority', 'date', 'is_completed')
+	list_display = ('title', 'user', 'team', 'parent_task', 'status', 'priority', 'date', 'is_completed')
 	list_filter = ('status', 'priority', 'type', 'date')
 	search_fields = ('title', 'description', 'user__username', 'user__first_name', 'user__last_name')
 	autocomplete_fields = ('user', 'created_by', 'assigned_by', 'routine')
@@ -54,6 +54,14 @@ class RoutineAdmin(admin.ModelAdmin):
 	list_display = ('name', 'user', 'date', 'created_at')
 	list_filter = ('date',)
 	search_fields = ('name', 'user__username', 'user__first_name', 'user__last_name')
+
+
+@admin.register(RoutineHistory)
+class RoutineHistoryAdmin(admin.ModelAdmin):
+	list_display = ('routine', 'user', 'due_date', 'status', 'completed_at')
+	list_filter = ('status', 'due_date')
+	search_fields = ('routine__name', 'user__username', 'user__first_name', 'user__last_name')
+	autocomplete_fields = ('routine', 'user', 'completed_by')
 
 
 @admin.register(Comment)
@@ -69,6 +77,14 @@ class TeamAdmin(admin.ModelAdmin):
 	list_filter = ('department',)
 	search_fields = ('name',)
 	filter_horizontal = ('members',)
+
+
+@admin.register(TeamMembership)
+class TeamMembershipAdmin(admin.ModelAdmin):
+	list_display = ('team', 'user', 'role', 'created_at')
+	list_filter = ('team',)
+	search_fields = ('team__name', 'user__username', 'user__first_name', 'user__last_name', 'role')
+	autocomplete_fields = ('team', 'user')
 
 
 @admin.register(Notification)

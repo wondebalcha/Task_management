@@ -1,23 +1,46 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { getTeamTasks, getTaskSummary } from '../services/auth';
+import { useNavigate } from 'react-router-dom';
+import {
+  getTeamTasks,
+  getTaskSummary,
+  getProfile,
+  logout,
+  getNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+} from '../services/auth';
 import ReportChart from '../components/ReportChart';
 import Sidebar from '../components/shared/Sidebar';
 import Footer from '../components/shared/Footer';
 
 const AdminPanel = () => {
+  const navigate = useNavigate();
+
   const [teamTasks, setTeamTasks] = useState([]);
   const [summaryData, setSummaryData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  const [currentUser, setCurrentUser] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [notificationCount, setNotificationCount] = useState(0);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
   useEffect(() => {
     const fetchData = async () => {
       try {
         setError(null);
-        const [tasks, summary] = await Promise.all([
+        const [profileRes, notificationsRes, tasks, summary] = await Promise.all([
+          getProfile(),
+          getNotifications(),
           getTeamTasks(),
-          getTaskSummary()
+          getTaskSummary(),
         ]);
+        setCurrentUser(profileRes);
+        const notificationsList = Array.isArray(notificationsRes) ? notificationsRes : [];
+        setNotifications(notificationsList);
+        setNotificationCount(notificationsList.filter((n) => !n.is_read).length);
         const taskList = Array.isArray(tasks) ? tasks : tasks?.results || [];
         setTeamTasks(taskList);
         setSummaryData(summary);
@@ -81,8 +104,178 @@ const AdminPanel = () => {
     );
   }
 
+  const displayName = currentUser?.full_name || currentUser?.username || '';
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
   return (
     <div className="h-screen bg-gray-50 flex flex-col overflow-hidden">
+      <header className="bg-white shadow-sm z-20 shrink-0">
+        <div className="max-w-7xl mx-auto px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-4">
+              <div className="flex items-center">
+                <svg
+                  className="h-8 w-8 text-blue-600"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                <span className="ml-2 text-xl font-semibold text-gray-800">TaskFlow</span>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-4">
+              <div className="relative">
+                <button
+                  onClick={() => setShowNotifications((p) => !p)}
+                  className="p-2 relative rounded-full text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors duration-200"
+                >
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                    />
+                  </svg>
+                  {notificationCount > 0 && (
+                    <span className="absolute top-0 right-0 h-4 w-4 bg-red-500 text-white text-xs flex items-center justify-center rounded-full">
+                      {notificationCount}
+                    </span>
+                  )}
+                </button>
+
+                {showNotifications && (
+                  <div className="absolute right-0 mt-2 w-80 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
+                    <div className="p-4 border-b border-gray-200">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-medium text-gray-900">Notifications</h3>
+                        {notificationCount > 0 && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await markAllNotificationsRead();
+                                setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+                                setNotificationCount(0);
+                              } catch (e) {
+                                console.error('Failed to mark all as read:', e);
+                              }
+                            }}
+                            className="text-xs text-blue-600 hover:text-blue-800"
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="max-h-96 overflow-y-auto">
+                      {notifications.length > 0 ? (
+                        notifications.map((notification) => (
+                          <div
+                            key={notification.id}
+                            className={`p-4 border-b border-gray-100 hover:bg-gray-50 cursor-pointer ${
+                              !notification.is_read ? 'bg-blue-50' : ''
+                            }`}
+                            onClick={async () => {
+                              if (!notification.is_read) {
+                                try {
+                                  await markNotificationRead(notification.id);
+                                  setNotifications((prev) =>
+                                    prev.map((n) =>
+                                      n.id === notification.id ? { ...n, is_read: true } : n
+                                    )
+                                  );
+                                  setNotificationCount((prev) => Math.max(0, prev - 1));
+                                } catch (e) {
+                                  console.error('Failed to mark as read:', e);
+                                }
+                              }
+                            }}
+                          >
+                            <div className="flex items-start">
+                              <div className="flex-1">
+                                <p className="text-sm font-medium text-gray-900">{notification.title}</p>
+                                <p className="text-sm text-gray-600 mt-1">{notification.message}</p>
+                                <p className="text-xs text-gray-400 mt-2">
+                                  {new Date(notification.created_at).toLocaleString()}
+                                </p>
+                              </div>
+                              {!notification.is_read && (
+                                <div className="w-2 h-2 bg-blue-500 rounded-full ml-2 mt-2"></div>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="p-4 text-center text-gray-500">No notifications</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="relative">
+                <button
+                  onClick={() => setIsMenuOpen((p) => !p)}
+                  className="flex items-center space-x-2 focus:outline-none"
+                >
+                  <div className="h-8 w-8 rounded-full bg-gradient-to-r from-blue-500 to-blue-300 flex items-center justify-center text-white font-medium">
+                    {(displayName || 'U').charAt(0).toUpperCase()}
+                  </div>
+                  <span className="hidden lg:inline-block font-medium text-gray-700">{displayName}</span>
+                  <svg
+                    className={`h-4 w-4 text-gray-500 transition-transform duration-200 ${
+                      isMenuOpen ? 'transform rotate-180' : ''
+                    }`}
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+
+                {isMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg py-1 z-20">
+                    <button
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        navigate('/dashboard?tab=profile');
+                      }}
+                      className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 w-full text-left"
+                    >
+                      Your Profile
+                    </button>
+                    <button
+                      onClick={handleLogout}
+                      className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 w-full text-left"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
       <div className="flex flex-1 overflow-hidden">
         <div className="shrink-0 h-full overflow-y-auto">
           <Sidebar />

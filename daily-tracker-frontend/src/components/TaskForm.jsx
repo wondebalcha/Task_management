@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-const TaskForm = ({ task, onSubmit, onCancel }) => {
+const TaskForm = ({ task, onSubmit, onCancel, mainTaskOptions = [] }) => {
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -8,7 +8,8 @@ const TaskForm = ({ task, onSubmit, onCancel }) => {
     start_time: '',
     end_time: '',
     priority: 'medium',
-    type: 'work'
+    type: 'work',
+    parent_task: ''
   });
 
   useEffect(() => {
@@ -20,7 +21,19 @@ const TaskForm = ({ task, onSubmit, onCancel }) => {
         start_time: task.start_time || '',
         end_time: task.end_time || '',
         priority: task.priority,
-        type: task.type
+        type: task.type,
+        parent_task: task.parent_task ? String(task.parent_task) : ''
+      });
+    } else {
+      setFormData({
+        title: '',
+        description: '',
+        date: new Date().toISOString().split('T')[0],
+        start_time: '',
+        end_time: '',
+        priority: 'medium',
+        type: 'work',
+        parent_task: ''
       });
     }
   }, [task]);
@@ -38,10 +51,13 @@ const TaskForm = ({ task, onSubmit, onCancel }) => {
     const processedData = {
       ...formData,
       start_time: formData.start_time || null,
-      end_time: formData.end_time || null
+      end_time: formData.end_time || null,
+      parent_task: formData.parent_task ? Number(formData.parent_task) : null
     };
     onSubmit(processedData);
   };
+
+  const availableMainTasks = (mainTaskOptions || []).filter((t) => String(t.id) !== String(task?.id));
 
   return (
     <div className="bg-white shadow rounded-lg overflow-hidden">
@@ -80,6 +96,26 @@ const TaskForm = ({ task, onSubmit, onCancel }) => {
               className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
               placeholder="Enter task description (optional)"
             />
+          </div>
+
+          <div>
+            <label htmlFor="parent_task" className="block text-sm font-medium text-gray-700">
+              Parent Task
+            </label>
+            <select
+              name="parent_task"
+              id="parent_task"
+              value={formData.parent_task}
+              onChange={handleChange}
+              className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
+            >
+              <option value="">Main task (no parent)</option>
+              {availableMainTasks.map((mainTask) => (
+                <option key={mainTask.id} value={mainTask.id}>
+                  {mainTask.title}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

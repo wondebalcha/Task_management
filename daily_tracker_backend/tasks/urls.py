@@ -1,5 +1,5 @@
 from rest_framework.routers import DefaultRouter
-from .views import TaskViewSet, RoutineViewSet, CommentViewSet, UserViewSet, RegisterView, NotificationViewSet
+from .views import TaskViewSet, RoutineViewSet, CommentViewSet, UserViewSet, RegisterView, NotificationViewSet, TeamViewSet
 from django.urls import path, include
 from rest_framework.authtoken.views import obtain_auth_token
 from rest_framework.permissions import AllowAny
@@ -7,6 +7,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 router = DefaultRouter()
+router.register('teams', TeamViewSet, basename='team')
 router.register('tasks', TaskViewSet, basename='task')
 router.register('routines', RoutineViewSet, basename='routine')
 router.register('comments', CommentViewSet, basename='comment')

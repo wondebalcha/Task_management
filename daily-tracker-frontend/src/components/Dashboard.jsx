@@ -433,7 +433,7 @@ const Dashboard = () => {
           <div className="px-4 py-6 sm:px-6 lg:px-8">
             <div className="max-w-7xl mx-auto">
               {/* Page Header (main column only) */}
-              <div className="sticky top-0 z-10 mb-6">
+              <div className="mb-6">
                 <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 sm:px-6">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center">
