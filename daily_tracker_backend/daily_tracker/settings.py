@@ -1,12 +1,18 @@
 # settings.py
+import os
 from datetime import timedelta
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = 'django-insecure-*s1(k^_c3d515p0q2m+c65k_!2!!)ayktxl$6g74f2gw#cl%kn'
-DEBUG = True
-ALLOWED_HOSTS = ['localhost', '127.0.0.1']
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-*s1(k^_c3d515p0q2m+c65k_!2!!)ayktxl$6g74f2gw#cl%kn')
+DEBUG = os.environ.get('DJANGO_DEBUG', '1').lower() in ['1', 'true', 'yes']
+
+allowed_hosts = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').strip()
+ALLOWED_HOSTS = [h.strip() for h in allowed_hosts.split(',') if h.strip()]
+if DEBUG and ('*' not in ALLOWED_HOSTS):
+    # Useful for docker/dev scenarios
+    ALLOWED_HOSTS += ['0.0.0.0']
 
 # Application definition
 INSTALLED_APPS = [
@@ -59,12 +65,24 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'daily_tracker.wsgi.application'
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+if os.environ.get('POSTGRES_HOST'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('POSTGRES_DB', 'daily_tracker'),
+            'USER': os.environ.get('POSTGRES_USER', 'daily_tracker'),
+            'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+            'HOST': os.environ.get('POSTGRES_HOST', 'db'),
+            'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 # JWT Configuration
 SIMPLE_JWT = {

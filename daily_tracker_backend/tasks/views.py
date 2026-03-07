@@ -271,6 +271,29 @@ class RoutineViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Not allowed.'}, status=status.HTTP_403_FORBIDDEN)
 
         qs = RoutineHistory.objects.filter(routine=routine).order_by('-due_date', '-created_at')
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = RoutineHistorySerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = RoutineHistorySerializer(qs, many=True)
+        return Response({'results': serializer.data})
+
+    @action(detail=False, methods=['get'], url_path='history')
+    def history_all(self, request):
+        """Return routine history across all routines visible to the requester."""
+        routines_qs = self.get_queryset()
+        qs = (
+            RoutineHistory.objects
+            .filter(routine__in=routines_qs)
+            .select_related('routine')
+            .order_by('-due_date', '-created_at')
+        )
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = RoutineHistorySerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
         serializer = RoutineHistorySerializer(qs, many=True)
         return Response({'results': serializer.data})
 
@@ -354,6 +377,16 @@ class TaskViewSet(viewsets.ModelViewSet):
         main_only = self.request.query_params.get('main_only')
         if str(main_only).lower() in ['1', 'true', 'yes']:
             qs = qs.filter(parent_task__isnull=True)
+
+        # Automatically mark overdue, incomplete tasks as missed.
+        # This is server-controlled; clients are not allowed to set status='missed'.
+        now = timezone.now()
+        qs.overdue().update(
+            status='missed',
+            missed_at=now,
+            is_completed=False,
+            updated_at=now,
+        )
 
         return qs
 
@@ -447,6 +480,10 @@ class TaskViewSet(viewsets.ModelViewSet):
     def today(self, request):
         today = date.today()
         qs = self.get_queryset().filter(date=today)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
 
@@ -454,6 +491,10 @@ class TaskViewSet(viewsets.ModelViewSet):
     def history(self, request):
         today = date.today()
         qs = self.get_queryset().filter(date__lt=today)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
 
@@ -477,6 +518,21 @@ class TaskViewSet(viewsets.ModelViewSet):
             )
             return Response(list(qs))
         return Response([])
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """Return simple aggregate counts for dashboard stat cards.
+
+        Uses `get_queryset()` so role/team visibility and auto-missed logic apply.
+        """
+        qs = self.get_queryset()
+        data = qs.aggregate(
+            total=Count('id'),
+            completed=Count('id', filter=Q(status='completed')),
+            in_progress=Count('id', filter=Q(status='in_progress')),
+            overdue=Count('id', filter=Q(status='missed')),
+        )
+        return Response(data)
 
 # class CommentViewSet(viewsets.ModelViewSet):
 #     serializer_class = CommentSerializer

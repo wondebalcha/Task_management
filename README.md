@@ -49,6 +49,30 @@ Backend URLs:
 - Swagger UI: `http://localhost:8000/api/docs/`
 - OpenAPI schema: `http://localhost:8000/api/schema/`
 
+## Docker (Full Stack: Frontend + Backend + Postgres)
+
+From the repo root (where `docker-compose.yml` is):
+
+```powershell
+docker compose up --build
+```
+
+Services:
+
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:8000/api/`
+- Postgres: `localhost:5432`
+
+Stop containers:
+
+```powershell
+docker compose down
+```
+
+Notes:
+- The backend uses SQLite by default, but when `POSTGRES_HOST` is set (as in docker-compose) it switches to Postgres automatically.
+- The backend container runs `python manage.py migrate` on startup and uses `wait-for-postgres.sh` to wait for Postgres readiness.
+
 ## Setup (Frontend)
 
 In a new terminal, from the repo root:

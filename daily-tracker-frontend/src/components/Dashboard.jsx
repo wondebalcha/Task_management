@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { logout, getProfile, getNotifications, markNotificationRead, markAllNotificationsRead, checkRoutinesDueToday } from '../services/auth';
+import { logout, getProfile, getNotifications, markNotificationRead, markAllNotificationsRead, checkRoutinesDueToday, getTaskStats } from '../services/auth';
 import TaskList from './TaskList';
 import RoutineList from './RoutineList';
 import ReportChart from './ReportChart';
@@ -18,6 +18,8 @@ const Dashboard = () => {
   const [notificationCount, setNotificationCount] = useState(0);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [taskStats, setTaskStats] = useState({ total: 0, completed: 0, in_progress: 0, overdue: 0 });
+  const [statsLoading, setStatsLoading] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -55,6 +57,32 @@ const Dashboard = () => {
       setActiveTab(tab);
     }
   }, [location.search]);
+
+  useEffect(() => {
+    if (activeTab !== 'dashboard') return;
+    let isMounted = true;
+
+    const fetchStats = async () => {
+      try {
+        setStatsLoading(true);
+        const data = await getTaskStats();
+        if (!isMounted) return;
+        setTaskStats({
+          total: Number(data?.total || 0),
+          completed: Number(data?.completed || 0),
+          in_progress: Number(data?.in_progress || 0),
+          overdue: Number(data?.overdue || 0),
+        });
+      } catch (e) {
+        // Keep existing values; cards will show 0s
+      } finally {
+        if (isMounted) setStatsLoading(false);
+      }
+    };
+
+    fetchStats();
+    return () => { isMounted = false; };
+  }, [activeTab]);
 
   const handleLogout = () => {
     logout();
@@ -482,7 +510,7 @@ const Dashboard = () => {
                       <div className="ml-5 w-0 flex-1">
                         <dt className="text-sm font-medium text-gray-500 truncate">Total Tasks</dt>
                         <dd className="flex items-baseline">
-                          <div className="text-2xl font-semibold text-gray-900">24</div>
+                          <div className="text-2xl font-semibold text-gray-900">{statsLoading ? '—' : taskStats.total}</div>
                           <div className="ml-2 flex items-baseline text-sm font-semibold text-green-600">
                             <svg className="self-center flex-shrink-0 h-5 w-5 text-green-500" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                               <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />
@@ -507,7 +535,7 @@ const Dashboard = () => {
                       <div className="ml-5 w-0 flex-1">
                         <dt className="text-sm font-medium text-gray-500 truncate">Completed</dt>
                         <dd className="flex items-baseline">
-                          <div className="text-2xl font-semibold text-gray-900">8</div>
+                          <div className="text-2xl font-semibold text-gray-900">{statsLoading ? '—' : taskStats.completed}</div>
                           <div className="ml-2 flex items-baseline text-sm font-semibold text-green-600">
                             <svg className="self-center flex-shrink-0 h-5 w-5 text-green-500" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                               <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />
@@ -532,7 +560,7 @@ const Dashboard = () => {
                       <div className="ml-5 w-0 flex-1">
                         <dt className="text-sm font-medium text-gray-500 truncate">In Progress</dt>
                         <dd className="flex items-baseline">
-                          <div className="text-2xl font-semibold text-gray-900">12</div>
+                          <div className="text-2xl font-semibold text-gray-900">{statsLoading ? '—' : taskStats.in_progress}</div>
                           <div className="ml-2 flex items-baseline text-sm font-semibold text-red-600">
                             <svg className="self-center flex-shrink-0 h-5 w-5 text-red-500" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                               <path fillRule="evenodd" d="M14.707 10.293a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 111.414-1.414L9 12.586V5a1 1 0 012 0v7.586l2.293-2.293a1 1 0 011.414 0z" clipRule="evenodd" />
@@ -557,7 +585,7 @@ const Dashboard = () => {
                       <div className="ml-5 w-0 flex-1">
                         <dt className="text-sm font-medium text-gray-500 truncate">Overdue</dt>
                         <dd className="flex items-baseline">
-                          <div className="text-2xl font-semibold text-gray-900">4</div>
+                          <div className="text-2xl font-semibold text-gray-900">{statsLoading ? '—' : taskStats.overdue}</div>
                           <div className="ml-2 flex items-baseline text-sm font-semibold text-green-600">
                             <svg className="self-center flex-shrink-0 h-5 w-5 text-green-500" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
                               <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />

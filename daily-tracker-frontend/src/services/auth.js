@@ -191,18 +191,18 @@ export const deleteTask = async (id) => {
 };
 
 // Special Task Endpoints
-export const getTodayTasks = async () => {
+export const getTodayTasks = async (page = 1) => {
   try {
-    const response = await api.get('tasks/today/');
+    const response = await api.get('tasks/today/', { params: { page } });
     return response.data;
   } catch (error) {
     throw new Error('Failed to fetch today\'s tasks');
   }
 };
 
-export const getTaskHistory = async () => {
+export const getTaskHistory = async (page = 1) => {
   try {
-    const response = await api.get('tasks/history/');
+    const response = await api.get('tasks/history/', { params: { page } });
     return response.data;
   } catch (error) {
     throw new Error('Failed to fetch task history');
@@ -215,6 +215,15 @@ export const getTaskSummary = async () => {
     return response.data;
   } catch (error) {
     throw new Error('Failed to fetch task summary');
+  }
+};
+
+export const getTaskStats = async () => {
+  try {
+    const response = await api.get('tasks/stats/');
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch task stats');
   }
 };
 
@@ -349,9 +358,18 @@ export const completeRoutine = async (id, date = null) => {
   }
 };
 
-export const getRoutineHistory = async (id) => {
+export const getRoutineHistory = async (id, page = 1) => {
   try {
-    const response = await api.get(`routines/${id}/history/`);
+    const response = await api.get(`routines/${id}/history/`, { params: { page } });
+    return response.data;
+  } catch (error) {
+    throw new Error('Failed to fetch routine history');
+  }
+};
+
+export const getAllRoutineHistory = async (page = 1) => {
+  try {
+    const response = await api.get('routines/history/', { params: { page } });
     return response.data;
   } catch (error) {
     throw new Error('Failed to fetch routine history');
@@ -555,6 +573,7 @@ export default {
   getTodayTasks,
   getTaskHistory,
   getTaskSummary,
+  getTaskStats,
   getTeamTasks,
   getTaskReport,
   getRoutineReport,
@@ -567,6 +586,7 @@ export default {
   checkRoutinesDueToday,
   completeRoutine,
   getRoutineHistory,
+  getAllRoutineHistory,
 
   // Comments
   getComments,

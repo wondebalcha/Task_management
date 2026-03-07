@@ -7,6 +7,7 @@ import {
   deleteRoutine,
   completeRoutine,
   getRoutineHistory,
+  getAllRoutineHistory,
 } from '../services/auth';
 import RoutineForm from './RoutineForm';
 import { FaPlus, FaCalendarAlt, FaEdit, FaTrash, FaChevronLeft, FaChevronRight, FaCheckCircle, FaRegCircle, FaHistory } from 'react-icons/fa';
@@ -72,8 +73,15 @@ const RoutineList = () => {
   const [completingId, setCompletingId] = useState(null);
   const [historyRoutineId, setHistoryRoutineId] = useState(null);
   const [historyItems, setHistoryItems] = useState([]);
+  const [historyRange, setHistoryRange] = useState('last_week');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(null);
+  const [historyPagination, setHistoryPagination] = useState({
+    count: 0,
+    next: null,
+    previous: null,
+    currentPage: 1
+  });
   const [pagination, setPagination] = useState({
     count: 0,
     next: null,
@@ -113,8 +121,7 @@ const RoutineList = () => {
   useEffect(() => {
     if (activeTab !== 'history') return;
     if (!historyRoutineId) {
-      const firstId = routines?.[0]?.id || null;
-      setHistoryRoutineId(firstId);
+      setHistoryRoutineId('all');
       return;
     }
 
@@ -123,14 +130,25 @@ const RoutineList = () => {
       try {
         setHistoryLoading(true);
         setHistoryError(null);
-        const response = await getRoutineHistory(historyRoutineId);
+        const page = historyPagination.currentPage || 1;
+        const response = historyRoutineId === 'all'
+          ? await getAllRoutineHistory(page)
+          : await getRoutineHistory(historyRoutineId, page);
         const items = Array.isArray(response) ? response : (response?.results || []);
         if (!isMounted) return;
         setHistoryItems(items);
+        setHistoryPagination((prev) => ({
+          ...prev,
+          count: Array.isArray(response) ? items.length : (response?.count ?? items.length),
+          next: Array.isArray(response) ? null : (response?.next ?? null),
+          previous: Array.isArray(response) ? null : (response?.previous ?? null),
+          currentPage: prev.currentPage
+        }));
       } catch (e) {
         if (!isMounted) return;
         setHistoryError(e?.message || 'Failed to load routine history.');
         setHistoryItems([]);
+        setHistoryPagination((prev) => ({ ...prev, count: 0, next: null, previous: null }));
       } finally {
         if (isMounted) setHistoryLoading(false);
       }
@@ -138,7 +156,16 @@ const RoutineList = () => {
 
     fetchHistory();
     return () => { isMounted = false; };
-  }, [activeTab, historyRoutineId, routines]);
+  }, [activeTab, historyRoutineId, routines, historyPagination.currentPage]);
+
+  useEffect(() => {
+    if (activeTab !== 'history') return;
+    setHistoryPagination((prev) => ({ ...prev, currentPage: 1 }));
+  }, [activeTab, historyRoutineId]);
+
+  const handleHistoryPageChange = (newPage) => {
+    setHistoryPagination((prev) => ({ ...prev, currentPage: Math.max(1, Number(newPage) || 1) }));
+  };
 
   const handleCreateRoutine = async (routineData) => {
     try {
@@ -152,6 +179,8 @@ const RoutineList = () => {
   };
 
   const handleUpdateRoutine = async (id, routineData) => {
+    const ok = window.confirm('Save changes to this routine?');
+    if (!ok) return;
     try {
       const updatedRoutine = await updateRoutine(id, routineData);
       setRoutines(prev => prev.map(routine => 
@@ -166,6 +195,8 @@ const RoutineList = () => {
   };
 
   const handleDeleteRoutine = async (id) => {
+    const ok = window.confirm('Delete this routine? This action cannot be undone.');
+    if (!ok) return;
     try {
       setDeletingId(id);
       await deleteRoutine(id);
@@ -183,6 +214,9 @@ const RoutineList = () => {
     if (!routine?.is_due_today) return;
     if (routine?.is_completed_today) return;
 
+    const ok = window.confirm('Mark this routine as completed for today?');
+    if (!ok) return;
+
     try {
       setCompletingId(routine.id);
       const response = await completeRoutine(routine.id);
@@ -192,7 +226,11 @@ const RoutineList = () => {
       }
 
       // If user is on History tab for this routine, refresh list quickly
-      if (activeTab === 'history' && String(historyRoutineId) === String(routine.id)) {
+      const shouldUpdateHistory = activeTab === 'history' && (
+        historyRoutineId === 'all' || String(historyRoutineId) === String(routine.id)
+      );
+
+      if (shouldUpdateHistory) {
         const history = response?.history;
         if (history?.id) {
           setHistoryItems((prev) => [history, ...(Array.isArray(prev) ? prev : [])]);
@@ -208,6 +246,44 @@ const RoutineList = () => {
   const handlePageChange = (newPage) => {
     setPagination(prev => ({ ...prev, currentPage: newPage }));
   };
+
+  const filteredHistoryItems = React.useMemo(() => {
+    const items = Array.isArray(historyItems) ? historyItems : [];
+
+    if (historyRange === 'all') return items;
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    const dueDateFor = (item) => parseDateOnlyLocal(item?.due_date);
+
+    if (historyRange === 'yesterday') {
+      const y = new Date(today);
+      y.setDate(y.getDate() - 1);
+      const yTime = y.getTime();
+      return items.filter((item) => {
+        const d = dueDateFor(item);
+        return d && d.getTime() === yTime;
+      });
+    }
+
+    const start = new Date(today);
+    if (historyRange === 'last_month') {
+      start.setDate(start.getDate() - 30);
+    } else {
+      // last_week (default)
+      start.setDate(start.getDate() - 7);
+    }
+
+    const startTime = start.getTime();
+    const endTime = today.getTime();
+    return items.filter((item) => {
+      const d = dueDateFor(item);
+      if (!d) return false;
+      const t = d.getTime();
+      return t >= startTime && t <= endTime;
+    });
+  }, [historyItems, historyRange]);
 
   if (loading && pagination.currentPage === 1) {
     return (
@@ -299,18 +375,42 @@ const RoutineList = () => {
               <p className="text-sm text-gray-500">See when a routine was completed.</p>
             </div>
 
-            <div className="w-full sm:w-72">
-              <label className="block text-xs font-medium text-gray-600 mb-1">Routine</label>
-              <select
-                value={historyRoutineId || ''}
-                onChange={(e) => setHistoryRoutineId(e.target.value ? Number(e.target.value) : null)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
-              >
-                <option value="" disabled>Select a routine</option>
-                {routines.map((r) => (
-                  <option key={r.id} value={r.id}>{r.name}</option>
-                ))}
-              </select>
+            <div className="w-full sm:w-auto flex flex-col sm:flex-row gap-3">
+              <div className="w-full sm:w-72">
+                <label className="block text-xs font-medium text-gray-600 mb-1">Routine</label>
+                <select
+                  value={historyRoutineId || ''}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === 'all') {
+                      setHistoryRoutineId('all');
+                    } else {
+                      setHistoryRoutineId(v ? Number(v) : null);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="all">All routines</option>
+                  <option value="" disabled>Select a routine</option>
+                  {routines.map((r) => (
+                    <option key={r.id} value={r.id}>{r.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="w-full sm:w-56">
+                <label className="block text-xs font-medium text-gray-600 mb-1">Filter</label>
+                <select
+                  value={historyRange}
+                  onChange={(e) => setHistoryRange(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="all">All</option>
+                  <option value="yesterday">Yesterday</option>
+                  <option value="last_week">Last week</option>
+                  <option value="last_month">Last month</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -332,31 +432,71 @@ const RoutineList = () => {
             </div>
           ) : historyItems.length === 0 ? (
             <div className="text-sm text-gray-500 py-8 text-center">
-              No history yet for this routine.
+              {historyRoutineId === 'all' ? 'No history yet.' : 'No history yet for this routine.'}
+            </div>
+          ) : filteredHistoryItems.length === 0 ? (
+            <div className="text-sm text-gray-500 py-8 text-center">
+              No history for the selected filter.
             </div>
           ) : (
-            <div className="divide-y divide-gray-100">
-              {historyItems.map((item) => (
-                <div key={item.id} className="py-3 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-gray-900">
-                      {parseDateOnlyLocal(item.due_date)?.toLocaleDateString('en-US', {
-                        weekday: 'short',
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                      })}
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      Status: {item.status}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 text-sm">
-                    <FaCheckCircle className="text-green-600" />
-                    <span className="text-gray-700">Done</span>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto border border-gray-100 rounded-lg">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Routine</th>
+                    <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Due Date</th>
+                    <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Status</th>
+                    <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Completed At</th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-100">
+                  {filteredHistoryItems.map((item) => {
+                    const due = parseDateOnlyLocal(item.due_date);
+                    const completedAt = item.completed_at ? new Date(item.completed_at) : null;
+                    const statusText = (item.status || '').toString();
+                    return (
+                      <tr key={item.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 text-sm text-gray-800 max-w-[18rem] truncate" title={item.routine_name || ''}>
+                          {item.routine_name || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-800 whitespace-nowrap">
+                          {due
+                            ? due.toLocaleDateString('en-US', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+                          {statusText ? statusText.replace(/_/g, ' ') : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+                          {completedAt && !Number.isNaN(completedAt.getTime()) ? completedAt.toLocaleString() : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {(historyPagination.next || historyPagination.previous) && (
+            <div className="flex justify-between items-center mt-4 bg-white rounded-lg border border-gray-200 shadow-sm p-4">
+              <button
+                type="button"
+                onClick={() => handleHistoryPageChange(historyPagination.currentPage - 1)}
+                disabled={!historyPagination.previous}
+                className={`px-4 py-2 rounded-lg flex items-center ${!historyPagination.previous ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'} transition-colors`}
+              >
+                <FaChevronLeft className="mr-1" /> Previous
+              </button>
+              <span className="text-sm text-gray-600">Page {historyPagination.currentPage}</span>
+              <button
+                type="button"
+                onClick={() => handleHistoryPageChange(historyPagination.currentPage + 1)}
+                disabled={!historyPagination.next}
+                className={`px-4 py-2 rounded-lg flex items-center ${!historyPagination.next ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'} transition-colors`}
+              >
+                Next <FaChevronRight className="ml-1" />
+              </button>
             </div>
           )}
         </div>
@@ -510,7 +650,7 @@ const RoutineList = () => {
                 <FaChevronLeft className="mr-1" /> Previous
               </motion.button>
               <span className="text-sm text-gray-600">
-                Page {pagination.currentPage} of {Math.ceil(pagination.count / 10)}
+                Page {pagination.currentPage} of {Math.ceil(pagination.count / 20)}
               </span>
               <motion.button
                 whileHover={{ scale: !pagination.next ? 1 : 1.05 }}

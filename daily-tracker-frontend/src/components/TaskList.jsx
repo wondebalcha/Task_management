@@ -26,6 +26,8 @@ import {
   FaHistory,
   FaList,
   FaEye,
+  FaChevronLeft,
+  FaChevronRight,
   FaChevronUp,
   FaChevronDown,
   FaSort,
@@ -53,6 +55,12 @@ const TaskList = ({ showFormInitially = false }) => {
   const [newComment, setNewComment] = useState('');
   const [mainTaskOptions, setMainTaskOptions] = useState([]);
   const [expandedMainTasks, setExpandedMainTasks] = useState(() => new Set());
+  const [pagination, setPagination] = useState({
+    count: 0,
+    next: null,
+    previous: null,
+    currentPage: 1,
+  });
 
   const formatUserName = (user) => {
     if (!user) return 'Unknown';
@@ -127,15 +135,33 @@ const TaskList = ({ showFormInitially = false }) => {
       let taskData;
       let mainTasksData;
       
+      const page = pagination.currentPage || 1;
+
       if (view === 'today') {
-        [taskData, mainTasksData] = await Promise.all([getTodayTasks(), getMainTasks()]);
-        setTasks(Array.isArray(taskData) ? taskData : taskData?.results || []);
+        [taskData, mainTasksData] = await Promise.all([getTodayTasks(page), getMainTasks()]);
       } else if (view === 'history') {
-        [taskData, mainTasksData] = await Promise.all([getTaskHistory(), getMainTasks()]);
-        setTasks(Array.isArray(taskData) ? taskData : taskData?.results || []);
+        [taskData, mainTasksData] = await Promise.all([getTaskHistory(page), getMainTasks()]);
       } else {
-        [taskData, mainTasksData] = await Promise.all([getTasks(), getMainTasks()]);
-        setTasks(Array.isArray(taskData) ? taskData : taskData?.results || []);
+        [taskData, mainTasksData] = await Promise.all([getTasks({ page }), getMainTasks()]);
+      }
+
+      if (Array.isArray(taskData)) {
+        setTasks(taskData);
+        setPagination((prev) => ({
+          ...prev,
+          count: taskData.length,
+          next: null,
+          previous: null,
+        }));
+      } else {
+        const results = taskData?.results || [];
+        setTasks(Array.isArray(results) ? results : []);
+        setPagination((prev) => ({
+          ...prev,
+          count: taskData?.count ?? results.length,
+          next: taskData?.next ?? null,
+          previous: taskData?.previous ?? null,
+        }));
       }
 
       const mains = Array.isArray(mainTasksData) ? mainTasksData : mainTasksData?.results || [];
@@ -145,6 +171,7 @@ const TaskList = ({ showFormInitially = false }) => {
       setError('Failed to load tasks. Please try again.');
       setTasks([]);
       setMainTaskOptions([]);
+      setPagination((prev) => ({ ...prev, count: 0, next: null, previous: null }));
     } finally {
       setLoading(false);
     }
@@ -152,7 +179,11 @@ const TaskList = ({ showFormInitially = false }) => {
 
   useEffect(() => {
     fetchTasks();
-  }, [view]);
+  }, [view, pagination.currentPage]);
+
+  const handlePageChange = (newPage) => {
+    setPagination((prev) => ({ ...prev, currentPage: Math.max(1, Number(newPage) || 1) }));
+  };
 
   // Task operations
   const handleCreateTask = async (taskData) => {
@@ -167,6 +198,8 @@ const TaskList = ({ showFormInitially = false }) => {
   };
 
   const handleUpdateTask = async (taskData) => {
+    const ok = window.confirm('Save changes to this task?');
+    if (!ok) return;
     try {
       await updateTask(editingTask.id, taskData);
       await fetchTasks();
@@ -180,19 +213,25 @@ const TaskList = ({ showFormInitially = false }) => {
 
   const handleStatusChange = async (taskId, newStatus) => {
     try {
+      const ok = window.confirm(`Change task status to "${String(newStatus).replace(/_/g, ' ')}"?`);
+      if (!ok) return false;
       if (newStatus === 'completed') {
         await markTaskCompleted(taskId);
       } else {
         await updateTask(taskId, { status: newStatus });
       }
       await fetchTasks();
+      return true;
     } catch (err) {
       console.error('Error changing status:', err);
       setError('Failed to update status. Please try again.');
+      return false;
     }
   };
 
   const handleDeleteTask = async (id) => {
+    const ok = window.confirm('Delete this task? This action cannot be undone.');
+    if (!ok) return;
     try {
       await deleteTask(id);
       await fetchTasks();
@@ -383,7 +422,10 @@ const TaskList = ({ showFormInitially = false }) => {
                     ? 'bg-blue-50 border-blue-500 text-blue-700'
                     : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
                 }`}
-                onClick={() => setView('today')}
+                onClick={() => {
+                  setPagination((prev) => ({ ...prev, currentPage: 1 }));
+                  setView('today');
+                }}
                 type="button"
               >
                 <FaCalendarDay className="mr-2" /> Today
@@ -394,7 +436,10 @@ const TaskList = ({ showFormInitially = false }) => {
                     ? 'bg-blue-50 border-blue-500 text-blue-700'
                     : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
                 }`}
-                onClick={() => setView('history')}
+                onClick={() => {
+                  setPagination((prev) => ({ ...prev, currentPage: 1 }));
+                  setView('history');
+                }}
                 type="button"
               >
                 <FaHistory className="mr-2" /> History
@@ -405,7 +450,10 @@ const TaskList = ({ showFormInitially = false }) => {
                     ? 'bg-blue-50 border-blue-500 text-blue-700'
                     : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
                 }`}
-                onClick={() => setView('all')}
+                onClick={() => {
+                  setPagination((prev) => ({ ...prev, currentPage: 1 }));
+                  setView('all');
+                }}
                 type="button"
               >
                 <FaList className="mr-2" /> All Tasks
@@ -706,6 +754,30 @@ const TaskList = ({ showFormInitially = false }) => {
         </div>
       )}
 
+      {(pagination.next || pagination.previous) && (
+        <div className="flex justify-between items-center bg-white rounded-lg border border-gray-200 shadow-sm p-4">
+          <button
+            type="button"
+            onClick={() => handlePageChange(pagination.currentPage - 1)}
+            disabled={!pagination.previous}
+            className={`px-4 py-2 rounded-lg flex items-center ${!pagination.previous ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'} transition-colors`}
+          >
+            <FaChevronLeft className="mr-1" /> Previous
+          </button>
+          <span className="text-sm text-gray-600">
+            Page {pagination.currentPage}
+          </span>
+          <button
+            type="button"
+            onClick={() => handlePageChange(pagination.currentPage + 1)}
+            disabled={!pagination.next}
+            className={`px-4 py-2 rounded-lg flex items-center ${!pagination.next ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'} transition-colors`}
+          >
+            Next <FaChevronRight className="ml-1" />
+          </button>
+        </div>
+      )}
+
       {/* Task Details Modal */}
       <AnimatePresence>
         {selectedTask && (
@@ -774,15 +846,20 @@ const TaskList = ({ showFormInitially = false }) => {
                       <select
                         value={selectedTask.status}
                         onChange={(e) => {
-                          handleStatusChange(selectedTask.id, e.target.value);
-                          setSelectedTask({...selectedTask, status: e.target.value});
+                          const nextStatus = e.target.value;
+                          (async () => {
+                            const applied = await handleStatusChange(selectedTask.id, nextStatus);
+                            if (applied) {
+                              setSelectedTask({ ...selectedTask, status: nextStatus });
+                            }
+                          })();
                         }}
                         className="block w-full rounded-lg border border-gray-300 shadow-sm py-2 px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
                       >
                         <option value="not_started">Not Started</option>
                         <option value="in_progress">In Progress</option>
                         <option value="completed">Completed</option>
-                        <option value="missed">Missed</option>
+                        <option value="missed" disabled>Missed (auto)</option>
                       </select>
                     </div>
                     

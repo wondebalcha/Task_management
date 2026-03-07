@@ -173,6 +173,12 @@ class TaskSerializer(serializers.ModelSerializer):
     team_detail = TeamLiteSerializer(source='team', read_only=True)
     subtasks = serializers.SerializerMethodField(read_only=True)
 
+    def validate_status(self, value):
+        # "missed" is reserved for automatic server-side updates when a task becomes overdue.
+        if value == 'missed':
+            raise serializers.ValidationError('Status "missed" is set automatically by the system.')
+        return value
+
     def get_subtasks(self, obj):
         subtasks_qs = getattr(obj, 'subtasks', None)
         if subtasks_qs is None:
